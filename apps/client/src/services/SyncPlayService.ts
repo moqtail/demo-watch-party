@@ -26,6 +26,7 @@ import type {
   GetConfigMessage,
   RoomsListMessage,
   ConfigMessage,
+  MediaStateUpdateMessage,
 } from '../types';
 
 type MessageHandler = (message: ServerMessage) => void;
@@ -197,6 +198,25 @@ export class SyncPlayService {
 
   isConnected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  // Public method to send any message
+  sendMessage(message: MediaStateUpdateMessage | Record<string, unknown>): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      console.warn('[SyncPlay] Cannot send message, not connected');
+      return;
+    }
+
+    try {
+      this.ws.send(JSON.stringify(message));
+    } catch (error) {
+      console.error('[SyncPlay] Error sending message:', error);
+    }
+  }
+
+  // Get underlying WebSocket for direct message handling
+  getWebSocket(): WebSocket | null {
+    return this.ws;
   }
 
   private send(message: GetRoomsMessage | GetConfigMessage | JoinRoomMessage | SyncUpdateMessage | PlaybackControlMessage): void {

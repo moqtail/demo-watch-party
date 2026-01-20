@@ -65,6 +65,11 @@ async function getMOQClient(): Promise<MOQtailClient> {
   return moqClient;
 }
 
+// Get the active MOQ client instance (or null if not connected)
+export function getActiveMoqClient(): MOQtailClient | null {
+  return moqClient;
+}
+
 export async function fetchRangeStreamingWithMOQ(
   startGroupId: number,
   startObjectId: number,

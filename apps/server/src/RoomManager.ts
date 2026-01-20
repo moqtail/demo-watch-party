@@ -28,6 +28,7 @@ import type {
   PlaybackControlMessage,
   RoomInfo,
   ServerConfig,
+  ParticipantMediaUpdateMessage,
 } from './types';
 
 export class RoomManager {
@@ -144,6 +145,10 @@ export class RoomManager {
       roomId,
       mediaTrackName,
       ws,
+      isCameraOn: false,
+      isMicOn: false,
+      videoTrackName: null,
+      audioTrackName: null,
     };
 
     room.users.set(userId, user);
@@ -265,6 +270,40 @@ export class RoomManager {
     this.broadcastToRoom(roomId, controlData, userId);
   }
 
+  handleMediaStateUpdate(
+    roomId: string,
+    userId: string,
+    isCameraOn: boolean,
+    isMicOn: boolean,
+    videoTrackName: string | null,
+    audioTrackName: string | null
+  ): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+
+    const user = room.users.get(userId);
+    if (!user) return;
+
+    // Update user's media state
+    user.isCameraOn = isCameraOn;
+    user.isMicOn = isMicOn;
+    user.videoTrackName = videoTrackName;
+    user.audioTrackName = audioTrackName;
+
+    // Broadcast to all users in the room (including sender for confirmation)
+    const updateMessage: ParticipantMediaUpdateMessage = {
+      type: 'participant-media-update',
+      userId,
+      userName: user.name,
+      isCameraOn,
+      isMicOn,
+      videoTrackName,
+      audioTrackName,
+    };
+
+    this.broadcastToRoom(roomId, updateMessage);
+  }
+
   private sendRoomState(roomId: string, userId: string): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
@@ -285,6 +324,10 @@ export class RoomManager {
         id: u.id,
         name: u.name,
         role: u.role,
+        isCameraOn: u.isCameraOn,
+        isMicOn: u.isMicOn,
+        videoTrackName: u.videoTrackName,
+        audioTrackName: u.audioTrackName,
       })),
       totalUsers: room.users.size,
       mediaName: room.mediaName,

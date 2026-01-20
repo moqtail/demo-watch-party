@@ -23,6 +23,10 @@ export interface User {
   roomId: string;
   mediaTrackName: string;
   ws: any;
+  isCameraOn: boolean;
+  isMicOn: boolean;
+  videoTrackName: string | null;
+  audioTrackName: string | null;
 }
 
 export interface PlaybackState {
@@ -114,6 +118,10 @@ export interface RoomStateMessage {
     id: string;
     name: string;
     role: UserRole;
+    isCameraOn: boolean;
+    isMicOn: boolean;
+    videoTrackName: string | null;
+    audioTrackName: string | null;
   }>;
   totalUsers: number;
   mediaName: string;
@@ -152,9 +160,40 @@ export type ServerMessage =
   | RoomsListMessage
   | ConfigMessage;
 
+export interface MediaStateUpdateMessage {
+  type: 'media-state-update';
+  isCameraOn: boolean;
+  isMicOn: boolean;
+  videoTrackName: string | null;
+  audioTrackName: string | null;
+}
+
+export interface ParticipantMediaUpdateMessage {
+  type: 'participant-media-update';
+  userId: string;
+  userName: string;
+  isCameraOn: boolean;
+  isMicOn: boolean;
+  videoTrackName: string | null;
+  audioTrackName: string | null;
+}
+
+export interface ParticipantsListMessage {
+  type: 'participants-list';
+  participants: Array<{
+    id: string;
+    name: string;
+    isCameraOn: boolean;
+    isMicOn: boolean;
+    videoTrackName: string | null;
+    audioTrackName: string | null;
+  }>;
+}
+
 export type ClientMessage =
   | JoinRoomMessage
   | SyncUpdateMessage
   | PlaybackControlMessage
   | GetRoomsMessage
-  | GetConfigMessage;
+  | GetConfigMessage
+  | MediaStateUpdateMessage;

@@ -118,6 +118,10 @@ export interface RoomStateMessage {
     id: string;
     name: string;
     role: UserRole;
+    isCameraOn: boolean;
+    isMicOn: boolean;
+    videoTrackName: string | null;
+    audioTrackName: string | null;
   }>;
   totalUsers: number;
   mediaName: string;
@@ -172,4 +176,41 @@ export interface AppSettings {
   wsUrl: string;
   wsReconnectDelayMs: number;
   relayUrl: string;
+  videoEncoderConfig: VideoEncoderConfig;
+  audioEncoderConfig: AudioEncoderConfig;
+}
+
+// ============ PARTICIPANT / WEBCAM TYPES ============
+
+export interface Participant {
+  id: string;
+  name: string;
+  isCameraOn: boolean;
+  isMicOn: boolean;
+  isLocal: boolean;
+  videoTrackName: string | null;
+  audioTrackName: string | null;
+}
+
+export interface MediaStateUpdateMessage {
+  type: "media-state-update";
+  isCameraOn: boolean;
+  isMicOn: boolean;
+  videoTrackName: string | null;
+  audioTrackName: string | null;
+}
+
+export interface ParticipantMediaUpdateMessage {
+  type: "participant-media-update";
+  userId: string;
+  userName: string;
+  isCameraOn: boolean;
+  isMicOn: boolean;
+  videoTrackName: string | null;
+  audioTrackName: string | null;
+}
+
+export interface ParticipantsListMessage {
+  type: "participants-list";
+  participants: Participant[];
 }
