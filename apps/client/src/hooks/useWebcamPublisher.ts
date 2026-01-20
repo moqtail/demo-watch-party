@@ -22,6 +22,7 @@ import {
   MoqtObject,
   Location,
   LiveTrackSource,
+  PublishNamespaceError,
 } from 'moqtail-ts';
 
 const SUPPORTED_VERSIONS = [0xFF00000E]; // MOQT draft 14
@@ -129,6 +130,18 @@ export async function startVideoPublisher(
     publisherPriority: 128,
     trackAlias: BigInt(Math.floor(Math.random() * 100000) + 1000),
   });
+
+  // Publish the namespace
+  try {
+    const publishResult = await moqClient.publishNamespace(fullTrackName.namespace);
+    if (publishResult instanceof PublishNamespaceError) {
+      console.warn('[WebcamPublisher] PublishNamespace error:', publishResult);
+    } else {
+      console.log('[WebcamPublisher] Namespace published successfully');
+    }
+  } catch (error) {
+    console.warn('[WebcamPublisher] PublishNamespace failed (may already be published):', error);
+  }
 
   console.log('[WebcamPublisher] Registered video track:', trackPath);
 
@@ -333,6 +346,18 @@ export async function startAudioPublisher(
     publisherPriority: 128,
     trackAlias: BigInt(Math.floor(Math.random() * 100000) + 2000),
   });
+
+  // Publish the namespace so relay knows we're publishing
+  try {
+    const publishResult = await moqClient.publishNamespace(fullTrackName.namespace);
+    if (publishResult instanceof PublishNamespaceError) {
+      console.warn('[WebcamPublisher] PublishNamespace error:', publishResult);
+    } else {
+      console.log('[WebcamPublisher] Audio namespace published successfully');
+    }
+  } catch (error) {
+    console.warn('[WebcamPublisher] Audio publishNamespace failed (may already be published):', error);
+  }
 
   console.log('[WebcamPublisher] Registered audio track:', trackPath);
 
