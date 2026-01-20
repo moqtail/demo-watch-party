@@ -14,4 +14,20 @@ window.appSettings = {
   wsUrl: "ws://localhost:15001",
   wsReconnectDelayMs: 3000,
   relayUrl: "https://localhost:4448",
+  // Webcam video encoder config (360p for low bandwidth)
+  videoEncoderConfig: {
+    codec: "avc1.42E01F", // H.264 Baseline Level 3.1
+    width: 640,
+    height: 360,
+    bitrate: 300000, // 300 Kbps
+    framerate: 25,
+    latencyMode: "realtime",
+  },
+  // Microphone audio encoder config
+  audioEncoderConfig: {
+    codec: "opus",
+    sampleRate: 48000,
+    numberOfChannels: 1, // Mono
+    bitrate: 64000, // 64 Kbps
+  },
 };

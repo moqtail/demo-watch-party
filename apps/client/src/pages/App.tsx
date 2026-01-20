@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState, useRef, useCallback } from 'react'
-import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings } from '../types'
+import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage, ParticipantMediaUpdateMessage } from '../types'
 import {
   disconnectMOQ,
   subscribeToDemo,
@@ -27,6 +27,15 @@ import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
 import { RoomControls } from '../components/RoomControls'
 import { SyncStatusIndicator } from '../components/SyncStatusIndicator'
+import {
+  generateTrackName,
+  startVideoPublisher,
+  startAudioPublisher,
+  getUserMediaStream,
+  stopMediaStream,
+  connectToRelayForPublishing,
+  disconnectPublisher,
+} from '../hooks/useWebcamPublisher'
 import '../MP4Requester.css'
 import './App.css'
 
@@ -106,6 +115,17 @@ function App() {
 
   // WebTransport support detection
   const [isWebTransportSupported, setIsWebTransportSupported] = useState<boolean>(true)
+
+  // ============ PARTICIPANT / WEBCAM STATE ============
+  const [participants, setParticipants] = useState<Participant[]>([])
+  const [isCameraOn, setIsCameraOn] = useState(false)
+  const [isMicOn, setIsMicOn] = useState(false)
+  const localStreamRef = useRef<MediaStream | null>(null)
+  const localVideoRef = useRef<HTMLVideoElement>(null)
+  const videoPublisherRef = useRef<{ stop: () => Promise<void> } | null>(null)
+  const audioPublisherRef = useRef<{ stop: () => Promise<void> } | null>(null)
+  const videoTrackNameRef = useRef<string | null>(null)
+  const audioTrackNameRef = useRef<string | null>(null)
 
   // ============ UTILITY FUNCTIONS ============
 
@@ -613,11 +633,31 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncService, relaySubscribed, serverConfig])
 
-  const handleLeaveRoom = useCallback(() => {
+  const handleLeaveRoom = useCallback(async () => {
     //console.log('[App] Leaving room...')
 
     // Stop streaming first
     streamingRef.current = false
+
+    // Clean up webcam/mic publishers
+    if (videoPublisherRef.current) {
+      await videoPublisherRef.current.stop()
+      videoPublisherRef.current = null
+    }
+    if (audioPublisherRef.current) {
+      await audioPublisherRef.current.stop()
+      audioPublisherRef.current = null
+    }
+    stopMediaStream(localStreamRef.current)
+    localStreamRef.current = null
+    videoTrackNameRef.current = null
+    audioTrackNameRef.current = null
+    setIsCameraOn(false)
+    setIsMicOn(false)
+    setParticipants([])
+    
+    // Disconnect publisher client
+    await disconnectPublisher()
 
     // Clean up video resources
     if (videoUrl) {
@@ -682,6 +722,208 @@ function App() {
       return newMode
     })
   }, [userRole])
+
+  // ============ WEBCAM HANDLERS ============
+
+  const sendMediaStateUpdate = useCallback(() => {
+    if (!syncService || !roomState) return
+
+    const message: MediaStateUpdateMessage = {
+      type: 'media-state-update',
+      isCameraOn,
+      isMicOn,
+      videoTrackName: videoTrackNameRef.current,
+      audioTrackName: audioTrackNameRef.current,
+    }
+
+    syncService.sendMessage(message)
+  }, [syncService, roomState, isCameraOn, isMicOn])
+
+  const handleToggleCamera = useCallback(async () => {
+    if (!currentRoomId || !roomState?.userId) return
+
+    try {
+      if (isCameraOn) {
+        // Stop camera
+        if (videoPublisherRef.current) {
+          await videoPublisherRef.current.stop()
+          videoPublisherRef.current = null
+        }
+
+        // Stop video track only
+        if (localStreamRef.current) {
+          localStreamRef.current.getVideoTracks().forEach(track => track.stop())
+        }
+
+        // Clear local video preview
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = null
+        }
+
+        videoTrackNameRef.current = null
+        setIsCameraOn(false)
+        console.log('[App] Camera stopped')
+      } else {
+        // Start camera - connect to relay with dedicated publisher client
+        const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
+
+        // Get video stream (keep audio if already active)
+        let stream = localStreamRef.current
+        if (!stream || stream.getVideoTracks().length === 0) {
+          stream = await getUserMediaStream(true, isMicOn)
+          localStreamRef.current = stream
+        }
+
+        // Set local video preview
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream
+        }
+
+        // Generate track name and start publishing
+        const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
+        videoTrackNameRef.current = trackPath
+        videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
+        
+        setIsCameraOn(true)
+        console.log('[App] Camera started, publishing to:', trackPath)
+      }
+
+      // Send media state update after state change
+      setTimeout(() => sendMediaStateUpdate(), 100)
+    } catch (error) {
+      console.error('[App] Error toggling camera:', error)
+    }
+  }, [currentRoomId, roomState?.userId, isCameraOn, isMicOn, sendMediaStateUpdate])
+
+  const handleToggleMic = useCallback(async () => {
+    if (!currentRoomId || !roomState?.userId) return
+
+    try {
+      if (isMicOn) {
+        // Stop mic
+        if (audioPublisherRef.current) {
+          await audioPublisherRef.current.stop()
+          audioPublisherRef.current = null
+        }
+
+        // Stop audio track only
+        if (localStreamRef.current) {
+          localStreamRef.current.getAudioTracks().forEach(track => track.stop())
+        }
+
+        audioTrackNameRef.current = null
+        setIsMicOn(false)
+        console.log('[App] Microphone stopped')
+      } else {
+        // Start mic - connect to relay with dedicated publisher client
+        const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
+
+        // Get audio stream (keep video if already active)
+        let stream = localStreamRef.current
+        if (!stream || stream.getAudioTracks().length === 0) {
+          stream = await getUserMediaStream(isCameraOn, true)
+          localStreamRef.current = stream
+          
+          // Update video preview if camera was on
+          if (localVideoRef.current && isCameraOn) {
+            localVideoRef.current.srcObject = stream
+          }
+        }
+
+        // Generate track name and start publishing
+        const trackPath = generateTrackName(currentRoomId, roomState.userId, 'audio')
+        audioTrackNameRef.current = trackPath
+        audioPublisherRef.current = await startAudioPublisher(publisherClient, stream, trackPath)
+        
+        setIsMicOn(true)
+        console.log('[App] Microphone started, publishing to:', trackPath)
+      }
+
+      // Send media state update after state change
+      setTimeout(() => sendMediaStateUpdate(), 100)
+    } catch (error) {
+      console.error('[App] Error toggling microphone:', error)
+    }
+  }, [currentRoomId, roomState?.userId, isMicOn, isCameraOn, sendMediaStateUpdate])
+
+  // Update participants when room state changes
+  useEffect(() => {
+    if (!roomState) {
+      setParticipants([])
+      return
+    }
+
+    const newParticipants: Participant[] = roomState.users.map(user => ({
+      id: user.id,
+      name: user.name,
+      isCameraOn: user.isCameraOn,
+      isMicOn: user.isMicOn,
+      isLocal: user.id === roomState.userId,
+      videoTrackName: user.videoTrackName,
+      audioTrackName: user.audioTrackName,
+    }))
+
+    setParticipants(newParticipants)
+  }, [roomState])
+
+  // Handle participant media updates from server
+  useEffect(() => {
+    if (!syncService) return
+
+    const handleMessage = (event: MessageEvent) => {
+      try {
+        const message = JSON.parse(event.data)
+        
+        if (message.type === 'participant-media-update') {
+          const update = message as ParticipantMediaUpdateMessage
+          setParticipants(prev => 
+            prev.map(p => 
+              p.id === update.userId 
+                ? {
+                    ...p,
+                    isCameraOn: update.isCameraOn,
+                    isMicOn: update.isMicOn,
+                    videoTrackName: update.videoTrackName,
+                    audioTrackName: update.audioTrackName,
+                  }
+                : p
+            )
+          )
+        }
+      } catch (e) {
+        // Ignore parse errors
+      }
+    }
+
+    // Add listener to the underlying WebSocket
+    const ws = syncService.getWebSocket()
+    if (ws) {
+      ws.addEventListener('message', handleMessage)
+      return () => ws.removeEventListener('message', handleMessage)
+    }
+  }, [syncService])
+
+  // Cleanup webcam on leave room
+  useEffect(() => {
+    return () => {
+      // Cleanup on unmount
+      if (videoPublisherRef.current) {
+        videoPublisherRef.current.stop()
+      }
+      if (audioPublisherRef.current) {
+        audioPublisherRef.current.stop()
+      }
+      stopMediaStream(localStreamRef.current)
+    }
+  }, [])
+
+  // Set local video preview when camera is turned on (after element renders)
+  useEffect(() => {
+    if (isCameraOn && localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current
+      console.log('[App] Local video preview attached')
+    }
+  }, [isCameraOn])
 
   const handleJoinRoomClick = async (role: UserRole) => {
     try {
@@ -1326,6 +1568,111 @@ function App() {
               </div>
             )
           })()}
+        </div>
+      )}
+
+      {/* Participant Video Grid - Watch Party */}
+      {videoUrl && (
+        <div className="participant-grid">
+          <h3 className="participant-grid-title">Partiers</h3>
+          <div className="participant-videos">
+            {/* Remote Participants */}
+            {participants.filter(p => !p.isLocal).map(participant => (
+              <div key={participant.id} className="participant-card">
+                <div className="participant-video-placeholder">
+                  {participant.isCameraOn ? (
+                    <>
+                      <video 
+                        className="participant-video-feed"
+                        autoPlay 
+                        playsInline
+                        poster=""
+                      />
+                      <span className="participant-live-indicator">● LIVE</span>
+                    </>
+                  ) : (
+                    <>
+                      <div className="participant-avatar">👤</div>
+                      <span className="participant-status">Camera Off</span>
+                    </>
+                  )}
+                </div>
+                <div className="participant-info">
+                  <span className="participant-name">{participant.name}</span>
+                  <span className={`participant-badge ${participant.isMicOn ? '' : 'participant-badge-muted'}`}>
+                    {participant.isMicOn ? 'Watching' : 'Muted'}
+                  </span>
+                </div>
+                <div className="participant-controls">
+                  <button 
+                    className="participant-control-btn" 
+                    title={participant.isMicOn ? "Mute for me" : "Unmute for me"}
+                  >
+                    {participant.isMicOn ? '🔊' : '🔇'}
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            {/* Self (You) - Always shown last */}
+            {participants.filter(p => p.isLocal).map(localUser => (
+              <div key={localUser.id} className="participant-card participant-card-self">
+                <div className={`participant-video-placeholder ${isCameraOn ? 'participant-video-live' : ''}`}>
+                  {isCameraOn ? (
+                    <>
+                      <video 
+                        ref={localVideoRef}
+                        className="participant-video-feed"
+                        autoPlay 
+                        muted 
+                        playsInline
+                        poster=""
+                      />
+                      <span className="participant-live-indicator">● LIVE</span>
+                    </>
+                  ) : (
+                    <>
+                      <div className="participant-avatar">👤</div>
+                      <span className="participant-status">Camera Off</span>
+                    </>
+                  )}
+                </div>
+                <div className="participant-info">
+                  <span className="participant-name">{localUser.name} (You)</span>
+                  <span className="participant-badge participant-badge-you">You</span>
+                </div>
+                <div className="participant-controls participant-controls-self">
+                  <button 
+                    className={`participant-control-btn ${isMicOn ? 'active' : ''}`}
+                    title={isMicOn ? "Turn off microphone" : "Turn on microphone"}
+                    onClick={handleToggleMic}
+                  >
+                    {isMicOn ? '🎤' : '🔇'}
+                  </button>
+                  <button 
+                    className={`participant-control-btn ${isCameraOn ? 'active' : ''}`}
+                    title={isCameraOn ? "Turn off camera" : "Turn on camera"}
+                    onClick={handleToggleCamera}
+                  >
+                    {isCameraOn ? '📷' : '📷'}
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            {/* Show placeholder cards if less than 4 participants */}
+            {participants.length < 4 && Array.from({ length: 4 - participants.length }).map((_, index) => (
+              <div key={`placeholder-${index}`} className="participant-card participant-card-empty">
+                <div className="participant-video-placeholder">
+                  <div className="participant-avatar" style={{ opacity: 0.3 }}>👤</div>
+                  <span className="participant-status" style={{ opacity: 0.5 }}>Waiting...</span>
+                </div>
+                <div className="participant-info">
+                  <span className="participant-name" style={{ opacity: 0.5 }}>Empty Seat</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

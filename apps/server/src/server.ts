@@ -26,6 +26,7 @@ import type {
   ServerConfig,
   RoomsListMessage,
   ConfigMessage,
+  MediaStateUpdateMessage,
 } from './types';
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT) : 8080;
@@ -94,6 +95,10 @@ function handleMessage(ws: WebSocket, message: ClientMessage): void {
 
     case 'get-config':
       handleGetConfig(ws);
+      break;
+
+    case 'media-state-update':
+      handleMediaStateUpdate(ws, message);
       break;
 
     default:
@@ -178,6 +183,23 @@ function handleDisconnect(ws: WebSocket): void {
   }
   
   roomManager.removeConnection(ws);
+}
+
+function handleMediaStateUpdate(ws: WebSocket, message: MediaStateUpdateMessage): void {
+  const connection = connectionToUserId.get(ws);
+  if (!connection) {
+    console.warn('Media state update from unknown connection');
+    return;
+  }
+
+  roomManager.handleMediaStateUpdate(
+    connection.roomId,
+    connection.userId,
+    message.isCameraOn,
+    message.isMicOn,
+    message.videoTrackName,
+    message.audioTrackName
+  );
 }
 
 function sendError(ws: WebSocket, code: string, message: string): void {
