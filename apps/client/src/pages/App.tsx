@@ -15,13 +15,14 @@
  */
 
 import { useEffect, useState, useRef, useCallback } from 'react'
-import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage, ParticipantMediaUpdateMessage } from '../types'
+import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
   subscribeToDemo,
   requestInitWithMOQ,
   requestFragmentRangeBodyWithMOQ,
   fetchRangeStreamingWithMOQ,
+  subscribeToPeer,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -35,6 +36,7 @@ import {
   stopMediaStream,
   connectToRelayForPublishing,
   disconnectPublisher,
+  initializePublisherSession,
 } from '../hooks/useWebcamPublisher'
 import '../MP4Requester.css'
 import './App.css'
@@ -66,6 +68,17 @@ function App() {
 
   const [relaySubscribed, setRelaySubscribed] = useState(false)
   const hasAutoSubscribedRef = useRef(false)
+
+  // Track which peers we are currently subscribed to
+  const subscriptionsRef = useRef<Set<string>>(new Set());
+
+  // Track cleanup functions (to stop decoders when users leave/turn off cam)
+  const subscriptionCleanupsRef = useRef<Record<string, () => void>>({});
+
+  // Initialize the canvas map (you were using this but didn't define it)
+  const remoteCanvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({});
+
+  const publisherSessionInitialized = useRef(false);
 
   // Routing state
   const [currentPage, setCurrentPage] = useState<'lobby' | 'room'>('lobby')
@@ -128,6 +141,47 @@ function App() {
   const audioTrackNameRef = useRef<string | null>(null)
 
   // ============ UTILITY FUNCTIONS ============
+
+  const handleRemoteSubscription = useCallback(async (userId: string, trackName: string, canvas: HTMLCanvasElement) => {
+    console.log(`🚨 [8. App] handleRemoteSubscription called for ${userId}`);
+    if (subscriptionsRef.current.has(userId)) return;
+
+    try {
+      console.log(`[App] Starting subscription for user ${userId} on track ${trackName}`);
+      subscriptionsRef.current.add(userId);
+
+      // Call the API function we just wrote
+      const cleanup = await subscribeToPeer(trackName, canvas);
+      console.log(`🚨 [12. App] API returned successfully. Saving cleanup.`);
+      // Store cleanup
+      subscriptionCleanupsRef.current[userId] = cleanup;
+
+    } catch (err) {
+      console.error(`[App] Failed to subscribe to ${userId}:`, err);
+      subscriptionsRef.current.delete(userId);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Only run if we are in a room, have a user ID, and haven't initialized yet
+    if (roomState?.roomId && roomState?.userId && !publisherSessionInitialized.current) {
+      const init = async () => {
+        try {
+          console.log('[App] Initializing Publisher Session...');
+          // 1. Get the client (Singleton)
+          const client = await connectToRelayForPublishing(window.appSettings.relayUrl);
+
+          // 2. Create the persistent tracks (Video & Audio)
+          await initializePublisherSession(client, roomState.roomId, roomState.userId);
+
+          publisherSessionInitialized.current = true;
+        } catch (e) {
+          console.error('[App] Failed to init publisher session:', e);
+        }
+      };
+      init();
+    }
+  }, [roomState?.roomId, roomState?.userId]);
 
   // Sync URL with state
   useEffect(() => {
@@ -412,7 +466,7 @@ function App() {
               console.log(`[App] [Sync] Clearing MSE buffer [${start.toFixed(2)}, ${end.toFixed(2)}]`)
               sb.remove(start, end)
             }
-            } else {
+          } else {
             console.warn('[App] [Sync] SourceBuffer is updating, cannot clear immediately on seek')
           }
         } catch (e) {
@@ -554,6 +608,45 @@ function App() {
       setServerConfig(response.config)
     })
 
+    service.onUserJoined((message) => {
+      console.log('[App] 🚨 User Joined Signal:', message);
+
+      // 1. Update Total Count
+      setRoomState((currentState) => {
+        if (!currentState) return currentState;
+        if (currentState.users.some(u => u.id === message.userId)) {
+          return currentState;
+        }
+        const newUser = {
+          id: message.userId,
+          name: message.userName,
+          isCameraOn: false,
+          isMicOn: false,
+          videoTrackName: null,
+          audioTrackName: null,
+          role: 'follower' as const // Default role
+        };
+
+
+        return { ...currentState, totalUsers: message.totalUsers, users: [...currentState.users, newUser] };
+      });
+
+      // 2. Add New Participant to Grid
+      setParticipants((prev) => {
+        if (prev.some(p => p.id === message.userId)) return prev;
+
+        return [...prev, {
+          id: message.userId,
+          name: message.userName,
+          isLocal: false,
+          isCameraOn: false, // Wait for media-update
+          isMicOn: false,
+          videoTrackName: null,
+          audioTrackName: null,
+        }];
+      });
+    });
+
     return () => {
       service.disconnect()
     }
@@ -655,9 +748,11 @@ function App() {
     setIsCameraOn(false)
     setIsMicOn(false)
     setParticipants([])
-    
+
     // Disconnect publisher client
     await disconnectPublisher()
+
+    publisherSessionInitialized.current = false;
 
     // Clean up video resources
     if (videoUrl) {
@@ -725,13 +820,16 @@ function App() {
 
   // ============ WEBCAM HANDLERS ============
 
-  const sendMediaStateUpdate = useCallback(() => {
+  const sendMediaStateUpdate = useCallback((overrideCamera?: boolean, overrideMic?: boolean) => {
     if (!syncService || !roomState) return
+
+    const targetCamera = overrideCamera ?? isCameraOn;
+    const targetMic = overrideMic ?? isMicOn;
 
     const message: MediaStateUpdateMessage = {
       type: 'media-state-update',
-      isCameraOn,
-      isMicOn,
+      isCameraOn: targetCamera,
+      isMicOn: targetMic,
       videoTrackName: videoTrackNameRef.current,
       audioTrackName: audioTrackNameRef.current,
     }
@@ -752,7 +850,9 @@ function App() {
 
         // Stop video track only
         if (localStreamRef.current) {
-          localStreamRef.current.getVideoTracks().forEach(track => track.stop())
+          localStreamRef.current.getVideoTracks().forEach(track => {
+            track.stop();
+          })
         }
 
         // Clear local video preview
@@ -763,13 +863,14 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.log('[App] Camera stopped')
+        setTimeout(() => sendMediaStateUpdate(false, undefined), 100)
       } else {
         // Start camera - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
 
         // Get video stream (keep audio if already active)
         let stream = localStreamRef.current
-        if (!stream || stream.getVideoTracks().length === 0) {
+        if (!stream || stream.getVideoTracks().length === 0 || stream.getVideoTracks()[0].readyState === 'ended') {
           stream = await getUserMediaStream(true, isMicOn)
           localStreamRef.current = stream
         }
@@ -783,13 +884,14 @@ function App() {
         const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
         videoTrackNameRef.current = trackPath
         videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
-        
+
         setIsCameraOn(true)
+        setTimeout(() => sendMediaStateUpdate(true, undefined), 100)
         console.log('[App] Camera started, publishing to:', trackPath)
       }
 
       // Send media state update after state change
-      setTimeout(() => sendMediaStateUpdate(), 100)
+      // setTimeout(() => sendMediaStateUpdate(), 100)
     } catch (error) {
       console.error('[App] Error toggling camera:', error)
     }
@@ -823,7 +925,7 @@ function App() {
         if (!stream || stream.getAudioTracks().length === 0) {
           stream = await getUserMediaStream(isCameraOn, true)
           localStreamRef.current = stream
-          
+
           // Update video preview if camera was on
           if (localVideoRef.current && isCameraOn) {
             localVideoRef.current.srcObject = stream
@@ -834,7 +936,7 @@ function App() {
         const trackPath = generateTrackName(currentRoomId, roomState.userId, 'audio')
         audioTrackNameRef.current = trackPath
         audioPublisherRef.current = await startAudioPublisher(publisherClient, stream, trackPath)
-        
+
         setIsMicOn(true)
         console.log('[App] Microphone started, publishing to:', trackPath)
       }
@@ -866,42 +968,63 @@ function App() {
     setParticipants(newParticipants)
   }, [roomState])
 
-  // Handle participant media updates from server
   useEffect(() => {
-    if (!syncService) return
+    if (!syncService) return;
 
-    const handleMessage = (event: MessageEvent) => {
-      try {
-        const message = JSON.parse(event.data)
-        
-        if (message.type === 'participant-media-update') {
-          const update = message as ParticipantMediaUpdateMessage
-          setParticipants(prev => 
-            prev.map(p => 
-              p.id === update.userId 
-                ? {
-                    ...p,
-                    isCameraOn: update.isCameraOn,
-                    isMicOn: update.isMicOn,
-                    videoTrackName: update.videoTrackName,
-                    audioTrackName: update.audioTrackName,
-                  }
-                : p
-            )
-          )
+    // Use the service method instead of raw websockets
+    const unsubscribe = syncService.onParticipantMediaUpdate((update) => {
+      console.log('🚨 [3. App] Handler triggered inside React', update);
+      // 1. Update React State (UI)
+      setParticipants(prev =>
+        prev.map(p =>
+          p.id === update.userId
+            ? {
+              ...p,
+              isCameraOn: update.isCameraOn,
+              isMicOn: update.isMicOn,
+              videoTrackName: update.videoTrackName,
+              audioTrackName: update.audioTrackName,
+            }
+            : p
+        )
+      );
+
+      const trackName = update.videoTrackName || `moqtail/${roomState?.roomId}/${update.userId}/video`;
+
+      const isRemoteUser = update.userId !== roomState?.userId;
+      console.log(`🚨 [4. App] Check: isCameraOn=${update.isCameraOn}, isRemote=${isRemoteUser}, track=${update.videoTrackName}`);
+      // 2. Handle Subscription Logic
+      if (update.isCameraOn && isRemoteUser && trackName) {
+
+        if (subscriptionCleanupsRef.current[update.userId]) return;
+
+        console.log('🚨 [5. App] Conditions met. Waiting 50ms for canvas render...');
+        setTimeout(async () => {
+          console.log('🚨 [6. App] Timeout fired. Looking for canvas for user:', update.userId);
+          const canvas = remoteCanvasRefs.current[update.userId];
+
+          // Pass the track name from the update message!
+          if (canvas && trackName) {
+            console.log('🚨 [7. App] Calling handleRemoteSubscription...');
+            await handleRemoteSubscription(update.userId, trackName, canvas);
+          }
+        }, 50);
+      } else {
+        const cleanup = subscriptionCleanupsRef.current[update.userId];
+        if (cleanup) {
+          console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
+          cleanup(); // <--- Kill the subscription
+          delete subscriptionCleanupsRef.current[update.userId]; // <--- Clear the ref so we can sub again later
+          // 2. CRITICAL FIX: Clear the ID from the Set so we can subscribe again later!
+          subscriptionsRef.current.delete(update.userId);
         }
-      } catch (e) {
-        // Ignore parse errors
       }
-    }
+    });
 
-    // Add listener to the underlying WebSocket
-    const ws = syncService.getWebSocket()
-    if (ws) {
-      ws.addEventListener('message', handleMessage)
-      return () => ws.removeEventListener('message', handleMessage)
-    }
-  }, [syncService])
+    return () => {
+      unsubscribe();
+    };
+  }, [syncService, roomState]);
 
   // Cleanup webcam on leave room
   useEffect(() => {
@@ -1582,12 +1705,13 @@ function App() {
                 <div className="participant-video-placeholder">
                   {participant.isCameraOn ? (
                     <>
-                      <video 
+                      <canvas
+                        ref={(el) => {
+                          // Store the canvas reference in our map
+                          remoteCanvasRefs.current[participant.id] = el
+                        }}
                         className="participant-video-feed"
-                        autoPlay 
-                        playsInline
-                        poster=""
-                      />
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       <span className="participant-live-indicator">● LIVE</span>
                     </>
                   ) : (
@@ -1604,8 +1728,8 @@ function App() {
                   </span>
                 </div>
                 <div className="participant-controls">
-                  <button 
-                    className="participant-control-btn" 
+                  <button
+                    className="participant-control-btn"
                     title={participant.isMicOn ? "Mute for me" : "Unmute for me"}
                   >
                     {participant.isMicOn ? '🔊' : '🔇'}
@@ -1620,11 +1744,11 @@ function App() {
                 <div className={`participant-video-placeholder ${isCameraOn ? 'participant-video-live' : ''}`}>
                   {isCameraOn ? (
                     <>
-                      <video 
+                      <video
                         ref={localVideoRef}
                         className="participant-video-feed"
-                        autoPlay 
-                        muted 
+                        autoPlay
+                        muted
                         playsInline
                         poster=""
                       />
@@ -1642,14 +1766,14 @@ function App() {
                   <span className="participant-badge participant-badge-you">You</span>
                 </div>
                 <div className="participant-controls participant-controls-self">
-                  <button 
+                  <button
                     className={`participant-control-btn ${isMicOn ? 'active' : ''}`}
                     title={isMicOn ? "Turn off microphone" : "Turn on microphone"}
                     onClick={handleToggleMic}
                   >
                     {isMicOn ? '🎤' : '🔇'}
                   </button>
-                  <button 
+                  <button
                     className={`participant-control-btn ${isCameraOn ? 'active' : ''}`}
                     title={isCameraOn ? "Turn off camera" : "Turn on camera"}
                     onClick={handleToggleCamera}

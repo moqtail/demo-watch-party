@@ -26,6 +26,9 @@ import {
   Tuple,
   FilterType,
   SubscribeError,
+  MoqtObject,
+  ExtensionHeaders,
+  ExtensionHeader,
 } from 'moqtail-ts';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
@@ -313,6 +316,133 @@ export const subscribeToDemo = async (): Promise<void> => {
     throw e;
   }
 }
+
+export const subscribeToPeer = async (
+  trackNameStr: string,
+  canvas: HTMLCanvasElement
+): Promise<() => void> => {
+  const client = await getMOQClient();
+  let stop = false;
+  let subscriptionRequestId: bigint | undefined; // Store the ID
+  console.log('🚨 [10. API] Client obtained:', !!client);
+  // 1. Parse the track name string (e.g. "moqtail/room-1/user-x/video")
+  // We assume the last part is the track name, the rest is namespace
+  const parts = trackNameStr.split('/');
+  const trackName = parts.pop() || '';
+  const namespaceStr = parts.join('/');
+
+  const namespace = Tuple.fromUtf8Path(namespaceStr);
+  const fullTrackName = FullTrackName.tryNew(namespace, trackName);
+
+  console.log('[moq-api] Subscribing to peer:', fullTrackName.toString());
+
+  // 2. Setup VideoDecoder (WebCodecs)
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not get canvas context');
+
+  let isConfigured = false;
+
+  const decoder = new VideoDecoder({
+    output: (frame) => {
+      // Resize canvas to match frame dimensions if needed
+      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+        canvas.width = frame.displayWidth;
+        canvas.height = frame.displayHeight;
+      }
+      ctx.drawImage(frame, 0, 0);
+      frame.close();
+    },
+    error: (e) => console.error('[moq-api] Decoder error:', e),
+  });
+
+  try {
+    console.log('🚨 [11. API] Sending CLIENT.SUBSCRIBE...');
+    const res = await client.subscribe({
+      fullTrackName,
+      priority: 1,
+      groupOrder: GroupOrder.Original,
+      forward: true,
+      filterType: FilterType.NextGroupStart, // Start from latest group (live)
+    });
+
+    if (res instanceof SubscribeError) {
+      throw new Error(`Subscribe refused: ${res}`);
+    }
+    
+    subscriptionRequestId = res.requestId;
+
+    console.log('🚨 [11. API] Subscribe accepted by relay! Starting read loop...');
+
+    const reader = res.stream.getReader();
+
+    // 3. Read Loop
+    (async () => {
+      try {
+        while (!stop) {
+          const { done, value: moqtObject } = await reader.read();
+          if (done) break;
+
+          console.log(`[moq-api] 📥 Received: G=${moqtObject?.location.group} O=${moqtObject?.location.object} Payload=${moqtObject?.payload?.byteLength}`);
+
+          if (moqtObject && moqtObject.payload) {
+
+            const headers = ExtensionHeaders.fromKeyValuePairs(moqtObject.extensionHeaders ?? []);
+
+            const configHeader = headers.find((h) => ExtensionHeader.isVideoConfig(h));
+            const isKey = headers.some((h) => ExtensionHeader.isVideoFrameMarking(h) && h.value === 1n);
+
+        
+
+            // 3. Configure Decoder if we found the config
+            if (!isConfigured && configHeader?.config) {
+              console.log('[moq-api] Found Video Config via ExtensionHeaders! Configuring...');
+              decoder.configure({
+                codec: 'avc1.42001f',
+                description: configHeader.config, // This is the typed Uint8Array
+                optimizeForLatency: true,
+              });
+              isConfigured = true;
+            }
+
+            if (isConfigured) {
+              const chunk = new EncodedVideoChunk({
+                // Use the Frame Marking header to identify keyframes accurately
+                type: isKey ? 'key' : 'delta',
+                timestamp: Number(moqtObject.location.group) * 1000000 + Number(moqtObject.location.object) * 33000,
+                data: new Uint8Array(moqtObject.payload),
+              });
+
+              decoder.decode(chunk);
+            }else{
+              console.log("waiting for configuration")
+            }
+          }
+        }
+      } catch (err) {
+        console.error('[moq-api] Error reading peer stream:', err);
+      } finally {
+        reader.releaseLock();
+        if (decoder.state !== 'closed') decoder.close();
+      }
+    })();
+
+    // Return a cleanup function
+    return () => {
+      stop = true; // Stop the loop
+      if (subscriptionRequestId !== undefined) {
+        console.log(`[moq-api] Unsubscribing from ID ${subscriptionRequestId}`);
+        // Explicitly tell the server we are done
+        client.unsubscribe(subscriptionRequestId).catch(e => 
+          console.warn('[moq-api] Unsubscribe failed:', e)
+        );
+      }
+    };
+
+  } catch (e) {
+    console.error('[moq-api] Subscribe failed:', e);
+    throw e;
+  }
+};
 
 export const disconnectMOQ = async (): Promise<void> => {
   if (moqClient) {

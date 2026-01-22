@@ -5,7 +5,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -27,6 +27,8 @@ import type {
   RoomsListMessage,
   ConfigMessage,
   MediaStateUpdateMessage,
+  ParticipantMediaUpdateMessage,
+  UserJoinedMessage, 
 } from '../types';
 
 type MessageHandler = (message: ServerMessage) => void;
@@ -34,6 +36,8 @@ type RoomStateHandler = (state: RoomStateMessage) => void;
 type ErrorHandler = (error: ErrorMessage) => void;
 type RoomsListHandler = (rooms: RoomsListMessage) => void;
 type ConfigHandler = (config: ConfigMessage) => void;
+type participantMediaUpdateHandler = (config: ParticipantMediaUpdateMessage) => void;
+type UserJoinedHandler = (message: UserJoinedMessage) => void;
 
 export class SyncPlayService {
   private ws: WebSocket | null = null;
@@ -43,6 +47,9 @@ export class SyncPlayService {
   private errorHandlers: Set<ErrorHandler> = new Set();
   private roomsListHandlers: Set<RoomsListHandler> = new Set();
   private configHandlers: Set<ConfigHandler> = new Set();
+  private participantMediaUpdateHandlers: Set<participantMediaUpdateHandler> = new Set();
+  private userJoinedHandlers: Set<UserJoinedHandler> = new Set();
+  
   private reconnectTimeout: number | null = null;
   private shouldReconnect = false;
   private lastJoinMessage: JoinRoomMessage | null = null;
@@ -182,6 +189,17 @@ export class SyncPlayService {
     return () => this.configHandlers.delete(handler);
   }
 
+  onParticipantMediaUpdate(handler: participantMediaUpdateHandler): () => void {
+    this.participantMediaUpdateHandlers.add(handler);
+    return () => this.participantMediaUpdateHandlers.delete(handler);
+  }
+
+  // ADDED: Specific subscription for User Joined events
+  onUserJoined(handler: UserJoinedHandler): () => void {
+    this.userJoinedHandlers.add(handler);
+    return () => this.userJoinedHandlers.delete(handler);
+  }
+
   requestRoomsList(): void {
     const message: GetRoomsMessage = {
       type: 'get-rooms',
@@ -284,9 +302,32 @@ export class SyncPlayService {
         });
         break;
 
+      case 'participant-media-update':
+        console.log('🚨 [1. SyncPlay] Received participant-media-update raw message:', message); 
+        this.participantMediaUpdateHandlers.forEach((handler) => {
+          try {
+            console.log('🚨 [2. SyncPlay] Dispatching to handler');
+            handler(message);
+          } catch (error) {
+             console.error('[SyncPlay] Error in participant media update handler:', error);
+          }
+        });
+        break;
+
+      // ADDED: Explicit handling for user-joined to dispatch to specific handlers
+      case 'user-joined':
+        this.userJoinedHandlers.forEach((handler) => {
+          try {
+            // Cast to specific message type
+            handler(message as UserJoinedMessage);
+          } catch (error) {
+            console.error('[SyncPlay] Error in user joined handler:', error);
+          }
+        });
+        break;
+
       case 'sync-update':
       case 'playback-control':
-      case 'user-joined':
       case 'user-left':
         // These are handled by general message handlers
         break;
