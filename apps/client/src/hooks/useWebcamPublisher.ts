@@ -30,11 +30,14 @@ const SUPPORTED_VERSIONS = [0xFF00000E]; // MOQT draft 14
 
 interface PublisherSession {
   videoController: ReadableStreamDefaultController<MoqtObject>;
-  audioController: ReadableStreamDefaultController<MoqtObject>;
   videoGroupId: number;
   videoObjectId: bigint;
+  audioController: ReadableStreamDefaultController<MoqtObject>;
   audioGroupId: number;
   audioObjectId: bigint;
+  chatController: ReadableStreamDefaultController<MoqtObject>; // <--- ADD THIS
+  chatGroupId: number;
+  chatObjectId: bigint;
 }
 let currentSession: PublisherSession | null = null;
 
@@ -42,8 +45,8 @@ let currentSession: PublisherSession | null = null;
 let publisherClient: MOQtailClient | null = null;
 
 export async function initializePublisherSession(
-  moqClient: MOQtailClient, 
-  roomId: string, 
+  moqClient: MOQtailClient,
+  roomId: string,
   userId: string
 ): Promise<void> {
   if (currentSession) return;
@@ -55,10 +58,10 @@ export async function initializePublisherSession(
   const videoStream = new ReadableStream<MoqtObject>({
     start(c) { vCtrl = c; }
   });
-  
+
   const videoTrackName = generateTrackName(roomId, userId, 'video');
   const fullVideoName = createFullTrackName(videoTrackName);
-  
+
   await moqClient.publishNamespace(fullVideoName.namespace);
 
   moqClient.addOrUpdateTrack({
@@ -67,7 +70,7 @@ export async function initializePublisherSession(
     trackSource: { live: new LiveTrackSource(videoStream) },
     publisherPriority: 128,
     // Fix alias to be consistent (e.g. derive from numeric ID or just fixed random)
-    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 1000), 
+    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 1000),
   });
 
   // --- Setup Audio Track ---
@@ -75,7 +78,7 @@ export async function initializePublisherSession(
   const audioStream = new ReadableStream<MoqtObject>({
     start(c) { aCtrl = c; }
   });
-  
+
   const audioTrackName = generateTrackName(roomId, userId, 'audio');
   const fullAudioName = createFullTrackName(audioTrackName);
 
@@ -87,19 +90,38 @@ export async function initializePublisherSession(
     trackAlias: BigInt(Math.floor(Math.random() * 100000) + 2000),
   });
 
+  // --- Setup Chat Track ---
+
+  let cCtrl: ReadableStreamDefaultController<MoqtObject>;
+  const chatStream = new ReadableStream<MoqtObject>({
+    start(c) { cCtrl = c; }
+  });
+
+  const chatTrackName = generateTrackName(roomId, userId, 'text');
+  const fullChatName = createFullTrackName(chatTrackName);
+
+  moqClient.addOrUpdateTrack({
+    fullTrackName: fullChatName,
+    forwardingPreference: ObjectForwardingPreference.Subgroup,
+    trackSource: { live: new LiveTrackSource(chatStream) },
+    publisherPriority: 128,
+    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 3000), // Random alias
+  });
+
   currentSession = {
     videoController: vCtrl!,
-    audioController: aCtrl!,
     videoGroupId: 0,
     videoObjectId: 0n,
+    audioController: aCtrl!,
     audioGroupId: 0,
     audioObjectId: 0n,
+    chatController: cCtrl!,
+    chatGroupId: 0,
+    chatObjectId: 0n,
   };
-  
+
   console.log('[WebcamPublisher] Persistent tracks initialized.');
 }
-
-
 
 
 /**
@@ -149,11 +171,13 @@ export async function disconnectPublisher(): Promise<void> {
       // Ignore disconnect errors
     }
     publisherClient = null;
+    currentSession = null;
+    console.log('[WebcamPublisher] Publisher session reset.');
   }
 }
 
 // Generate a unique track name for a user in a room
-export function generateTrackName(roomId: string, userId: string, trackType: 'video' | 'audio'): string {
+export function generateTrackName(roomId: string, userId: string, trackType: 'video' | 'audio' | 'text'): string {
   return `watchparty/${roomId}/${userId}/${trackType}`;
 }
 
@@ -173,7 +197,7 @@ export async function startVideoPublisher(
   stream: MediaStream,
   trackPath: string, // Unused, we use the session
 ): Promise<{ stop: () => Promise<void> }> {
-  
+
   if (!currentSession) {
     throw new Error("Publisher Session not initialized! Call initializePublisherSession first.");
   }
@@ -196,7 +220,7 @@ export async function startVideoPublisher(
       }
 
       if (meta?.decoderConfig?.description) {
-         cachedVideoConfig = new Uint8Array(meta.decoderConfig.description as ArrayBuffer);
+        cachedVideoConfig = new Uint8Array(meta.decoderConfig.description as ArrayBuffer);
       }
 
       const frameData = new Uint8Array(chunk.byteLength);
@@ -205,9 +229,9 @@ export async function startVideoPublisher(
       const locHeaders = new ExtensionHeaders();
       locHeaders.addCaptureTimestamp(Number(BigInt(Date.now())));
       locHeaders.addVideoFrameMarking(isKeyFrame ? 1 : 0);
-      
+
       if (isKeyFrame && cachedVideoConfig) {
-         locHeaders.addVideoConfig(cachedVideoConfig);
+        locHeaders.addVideoConfig(cachedVideoConfig);
       }
 
       try {
@@ -215,7 +239,7 @@ export async function startVideoPublisher(
         const moqt = MoqtObject.newWithPayload(
           fullTrackName,
           new Location(BigInt(session.videoGroupId), session.videoObjectId++),
-          128, 
+          128,
           ObjectForwardingPreference.Subgroup,
           BigInt(Date.now()),
           locHeaders.build(),
@@ -223,7 +247,7 @@ export async function startVideoPublisher(
         );
 
         if (session.videoGroupId % 1 === 0) { // Log every group/frame to be sure
-             console.log(`[Publisher] 📤 Enqueueing Group=${session.videoGroupId} Obj=${session.videoObjectId} Size=${chunk.byteLength}`);
+          console.log(`[Publisher] 📤 Enqueueing Group=${session.videoGroupId} Obj=${session.videoObjectId} Size=${chunk.byteLength}`);
         }
         // PUSH TO PERSISTENT CONTROLLER
         session.videoController.enqueue(moqt);
@@ -247,10 +271,10 @@ export async function startVideoPublisher(
       try {
         const result = await videoReader!.read();
         if (result.done) break;
-        
+
         const frame = result.value as VideoFrame;
         const insertKeyframe = frameCounter % 50 === 0;
-        
+
         if (videoEncoder && videoEncoder.state === 'configured') {
           videoEncoder.encode(frame, { keyFrame: insertKeyframe });
           frameCounter++;
@@ -264,9 +288,9 @@ export async function startVideoPublisher(
     stop: async () => {
       console.log('[WebcamPublisher] Stopping video encoder only (keeping track alive)...');
       encoderActive = false;
-      if (videoReader) await videoReader.cancel().catch(()=>{});
-      if (videoEncoder) { await videoEncoder.flush().catch(()=>{}); videoEncoder.close(); }
-      
+      if (videoReader) await videoReader.cancel().catch(() => { });
+      if (videoEncoder) { await videoEncoder.flush().catch(() => { }); videoEncoder.close(); }
+
       // CRITICAL: DO NOT CLOSE videoController!
     },
   };
@@ -440,6 +464,32 @@ export async function startAudioPublisher(
   };
 }
 
+export function sendChatMessage(roomId: string, userId: string, messageText: string) {
+  if (!currentSession) return;
+
+  const session = currentSession;
+  const payload = new TextEncoder().encode(messageText);
+
+  // Re-create full name just for the object wrapper
+  const trackPath = generateTrackName(roomId, userId, 'text');
+  const fullTrackName = createFullTrackName(trackPath);
+
+  try {
+    const moqt = MoqtObject.newWithPayload(
+      fullTrackName,
+      new Location(BigInt(session.chatGroupId++), 0n), // New group for every message
+      128,
+      ObjectForwardingPreference.Subgroup,
+      BigInt(Date.now()),
+      null,
+      payload,
+    );
+    session.chatController.enqueue(moqt);
+    console.log('[WebcamPublisher] Sent chat message:', messageText);
+  } catch (e) {
+    console.error('[WebcamPublisher] Error sending chat:', e);
+  }
+}
 /**
  * Get user media (webcam + mic)
  */

@@ -23,6 +23,8 @@ import {
   requestFragmentRangeBodyWithMOQ,
   fetchRangeStreamingWithMOQ,
   subscribeToPeer,
+  subscribeToChat,
+  unsubscribeAll,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -37,6 +39,7 @@ import {
   connectToRelayForPublishing,
   disconnectPublisher,
   initializePublisherSession,
+  sendChatMessage,
 } from '../hooks/useWebcamPublisher'
 import '../MP4Requester.css'
 import './App.css'
@@ -79,6 +82,14 @@ function App() {
   const remoteCanvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({});
 
   const publisherSessionInitialized = useRef(false);
+
+  // State for chat
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatMessage, setChatMessage] = useState('');
+  const [chatHistory, setChatHistory] = useState<{ sender: string, text: string, time: string }[]>([]);
+
+  // Ref to track active chat subscriptions so we don't duplicate them
+  const chatSubscriptionsRef = useRef<Set<string>>(new Set());
 
   // Routing state
   const [currentPage, setCurrentPage] = useState<'lobby' | 'room'>('lobby')
@@ -142,8 +153,31 @@ function App() {
 
   // ============ UTILITY FUNCTIONS ============
 
+  const waitForCanvas = async (userId: string, timeoutMs = 3000): Promise<HTMLCanvasElement> => {
+    const start = Date.now();
+
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        const canvas = remoteCanvasRefs.current[userId];
+        if (canvas) {
+          resolve(canvas);
+          return;
+        }
+
+        if (Date.now() - start > timeoutMs) {
+          reject(new Error(`Timed out waiting for canvas for user ${userId}`));
+          return;
+        }
+
+        requestAnimationFrame(check); // Check again on next frame
+      };
+
+      check();
+    });
+  };
+
   const handleRemoteSubscription = useCallback(async (userId: string, trackName: string, canvas: HTMLCanvasElement) => {
-    console.log(`🚨 [8. App] handleRemoteSubscription called for ${userId}`);
+
     if (subscriptionsRef.current.has(userId)) return;
 
     try {
@@ -152,7 +186,6 @@ function App() {
 
       // Call the API function we just wrote
       const cleanup = await subscribeToPeer(trackName, canvas);
-      console.log(`🚨 [12. App] API returned successfully. Saving cleanup.`);
       // Store cleanup
       subscriptionCleanupsRef.current[userId] = cleanup;
 
@@ -171,7 +204,7 @@ function App() {
           // 1. Get the client (Singleton)
           const client = await connectToRelayForPublishing(window.appSettings.relayUrl);
 
-          // 2. Create the persistent tracks (Video & Audio)
+          // 2. Create the persistent tracks (Video & Audio & Text)
           await initializePublisherSession(client, roomState.roomId, roomState.userId);
 
           publisherSessionInitialized.current = true;
@@ -555,42 +588,6 @@ function App() {
       }
     })
 
-    service.onMessage((message) => {
-      if (message.type === 'user-joined') {
-        setRoomState((currentState) => {
-          if (currentState) {
-            //console.log('[App] User joined:', message.userName)
-            return {
-              ...currentState,
-              totalUsers: message.totalUsers,
-            }
-          }
-          return currentState
-        })
-      } else if (message.type === 'user-left') {
-        setRoomState((currentState) => {
-          if (currentState) {
-            //console.log('[App] User left:', message.userName)
-            const updatedState = {
-              ...currentState,
-              totalUsers: message.totalUsers,
-            }
-
-            if (message.newLeaderId) {
-              if (message.newLeaderId === currentState.userId) {
-                //console.log('[App] Promoted to leader')
-                setUserRole('leader')
-                updatedState.role = 'leader'
-              }
-              updatedState.leaderId = message.newLeaderId
-            }
-
-            return updatedState
-          }
-          return currentState
-        })
-      }
-    })
 
     service.onError((error) => {
       console.error('[App] Sync error:', error)
@@ -609,7 +606,6 @@ function App() {
     })
 
     service.onUserJoined((message) => {
-      console.log('[App] 🚨 User Joined Signal:', message);
 
       // 1. Update Total Count
       setRoomState((currentState) => {
@@ -644,6 +640,53 @@ function App() {
           videoTrackName: null,
           audioTrackName: null,
         }];
+      });
+    });
+
+    service.onUserLeft((message) => {
+      console.log('[App] ✌️ User Left:', message.userId);
+
+      // 1. Clean up Video/Audio Subscription
+      const cleanup = subscriptionCleanupsRef.current[message.userId];
+      if (cleanup) {
+        console.log(`[App] Cleaning up subscriptions for ${message.userId}`);
+        cleanup();
+        delete subscriptionCleanupsRef.current[message.userId];
+      }
+      subscriptionsRef.current.delete(message.userId);
+
+      // 2. Clean up Chat Subscription
+      // (Since we didn't store chat cleanup fns, just remove the lock so we could re-sub if they come back)
+      chatSubscriptionsRef.current.delete(message.userId);
+
+      // 3. Remove Canvas Ref
+      if (remoteCanvasRefs.current[message.userId]) {
+        delete remoteCanvasRefs.current[message.userId];
+      }
+
+      // 4. Update Room State (This triggers the UI update)
+      setRoomState((currentState) => {
+        if (!currentState) return currentState;
+
+        const updatedUsers = currentState.users.filter(u => u.id !== message.userId);
+
+        const updatedState = {
+          ...currentState,
+          users: updatedUsers, // <--- IMPORTANT: Remove them from the list!
+          totalUsers: message.totalUsers,
+        };
+
+        // Handle Leader Promotion
+        if (message.newLeaderId) {
+          updatedState.leaderId = message.newLeaderId;
+          if (message.newLeaderId === currentState.userId) {
+            console.log('[App] You have been promoted to Leader!');
+            setUserRole('leader');
+            updatedState.role = 'leader';
+          }
+        }
+
+        return updatedState;
       });
     });
 
@@ -754,6 +797,12 @@ function App() {
 
     publisherSessionInitialized.current = false;
 
+    await unsubscribeAll();
+
+    subscriptionsRef.current.clear();
+    chatSubscriptionsRef.current.clear();
+    subscriptionCleanupsRef.current = {};
+
     // Clean up video resources
     if (videoUrl) {
       URL.revokeObjectURL(videoUrl)
@@ -766,6 +815,10 @@ function App() {
         console.warn('[App] Failed to end MediaSource:', e)
       }
     }
+
+    setChatHistory([]); // <--- Wipe the messages
+    setIsChatOpen(false); // <--- Close the sidebar
+    setChatMessage(''); // <--- Clear any draft text
 
     // Reset refs and state
     mediaSourceRef.current = null
@@ -973,7 +1026,6 @@ function App() {
 
     // Use the service method instead of raw websockets
     const unsubscribe = syncService.onParticipantMediaUpdate((update) => {
-      console.log('🚨 [3. App] Handler triggered inside React', update);
       // 1. Update React State (UI)
       setParticipants(prev =>
         prev.map(p =>
@@ -992,20 +1044,16 @@ function App() {
       const trackName = update.videoTrackName || `moqtail/${roomState?.roomId}/${update.userId}/video`;
 
       const isRemoteUser = update.userId !== roomState?.userId;
-      console.log(`🚨 [4. App] Check: isCameraOn=${update.isCameraOn}, isRemote=${isRemoteUser}, track=${update.videoTrackName}`);
       // 2. Handle Subscription Logic
       if (update.isCameraOn && isRemoteUser && trackName) {
 
         if (subscriptionCleanupsRef.current[update.userId]) return;
 
-        console.log('🚨 [5. App] Conditions met. Waiting 50ms for canvas render...');
         setTimeout(async () => {
-          console.log('🚨 [6. App] Timeout fired. Looking for canvas for user:', update.userId);
           const canvas = remoteCanvasRefs.current[update.userId];
 
           // Pass the track name from the update message!
           if (canvas && trackName) {
-            console.log('🚨 [7. App] Calling handleRemoteSubscription...');
             await handleRemoteSubscription(update.userId, trackName, canvas);
           }
         }, 50);
@@ -1025,6 +1073,64 @@ function App() {
       unsubscribe();
     };
   }, [syncService, roomState]);
+
+  useEffect(() => {
+    if (!roomState || !roomState.users || !roomState.roomId) return;
+
+    roomState.users.forEach(user => {
+      if (user.id === roomState.userId) return;
+
+      // The Safety Check
+      if (!chatSubscriptionsRef.current.has(user.id)) {
+
+        // Subscribe & Mark
+        chatSubscriptionsRef.current.add(user.id);
+
+        const chatTrack = `watchparty/${roomState.roomId}/${user.id}/text`;
+        console.log('[App] Auto-subscribing to chat for:', user.name);
+
+        const performSubscribe = async (attemptsLeft: number) => {
+          try {
+            await subscribeToChat(chatTrack, (text) => {
+              setChatHistory(prev => [...prev, {
+                sender: user.name,
+                text: text,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              }]);
+            });
+            console.log(`[App] Chat subscription success for ${user.name}`);
+          } catch (e) {
+            console.warn(`[App] Failed to sub to chat for ${user.name}. Attempts left: ${attemptsLeft}`, e);
+
+            if (attemptsLeft > 0) {
+              // Retry delay (keep this at 500ms for subsequent fails)
+              setTimeout(() => performSubscribe(attemptsLeft - 1), 500);
+            } else {
+              chatSubscriptionsRef.current.delete(user.id);
+            }
+          }
+        };
+
+        setTimeout(() => performSubscribe(5), 50);
+      }
+      if (user.isCameraOn && !subscriptionsRef.current.has(user.id)) {
+        console.log('[App] User has camera ON. Waiting for canvas to subscribe:', user.name);
+
+        // Use the helper to wait until the DOM is actually ready
+        waitForCanvas(user.id)
+          .then(async (canvas) => {
+            const trackName = user.videoTrackName || `watchparty/${roomState.roomId}/${user.id}/video`;
+            if (trackName) {
+              await handleRemoteSubscription(user.id, trackName, canvas);
+            }
+          })
+          .catch((e) => {
+            console.warn(`[App] Could not auto-sub to video for ${user.name}:`, e);
+          });
+      }
+    });
+
+  }, [roomState, participants]);
 
   // Cleanup webcam on leave room
   useEffect(() => {
@@ -1206,6 +1312,22 @@ function App() {
       });
     }
   };
+
+  const handleSendMessage = useCallback(() => {
+    if (!chatMessage.trim() || !roomState) return;
+
+    // 1. Send via MOQT
+    sendChatMessage(roomState.roomId, roomState.userId, chatMessage);
+
+    // 2. Add to local UI immediately
+    setChatHistory(prev => [...prev, {
+      sender: 'You',
+      text: chatMessage,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    }]);
+
+    setChatMessage('');
+  }, [chatMessage, roomState]);
 
   // ============ VIDEO EVENT HANDLERS ============
 
@@ -1798,6 +1920,65 @@ function App() {
             ))}
           </div>
         </div>
+      )}
+
+      {currentPage === 'room' && (
+        <>
+          {/* Chat Toggle Button */}
+          <button
+            className="fixed bottom-4 right-4 z-50 p-3 bg-blue-600 rounded-full text-white shadow-lg"
+            onClick={() => setIsChatOpen(!isChatOpen)}
+          >
+            💬
+          </button>
+
+          {/* Chat Sidebar */}
+          {isChatOpen && (
+            <div className="fixed right-0 top-0 h-full w-80 bg-gray-900 border-l border-gray-700 flex flex-col z-40 shadow-xl">
+              {/* Header */}
+              <div className="p-4 border-b border-gray-700 flex justify-between items-center text-white">
+                <h3 className="font-semibold">Chat</h3>
+                <button onClick={() => setIsChatOpen(false)} className="text-gray-400 hover:text-white">✕</button>
+              </div>
+
+              {/* Messages */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                {chatHistory.map((msg, i) => (
+                  <div key={i} className={`flex flex-col ${msg.sender === 'You' ? 'items-end' : 'items-start'}`}>
+                    <div className="flex items-center space-x-2 mb-1">
+                      <span className="text-xs font-bold text-gray-400">{msg.sender}</span>
+                      <span className="text-xs text-gray-500">{msg.time}</span>
+                    </div>
+                    <div className={`px-3 py-2 rounded-lg text-sm max-w-[90%] break-words ${msg.sender === 'You' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-200'
+                      }`}>
+                      {msg.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Input */}
+              <div className="p-4 border-t border-gray-700">
+                <div className="flex space-x-2">
+                  <input
+                    type="text"
+                    value={chatMessage}
+                    onChange={(e) => setChatMessage(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
+                    placeholder="Type a message..."
+                    className="flex-1 bg-gray-800 text-white border border-gray-600 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    onClick={handleSendMessage}
+                    className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg"
+                  >
+                    Send
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
     </div>

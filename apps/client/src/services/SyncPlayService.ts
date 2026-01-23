@@ -28,7 +28,8 @@ import type {
   ConfigMessage,
   MediaStateUpdateMessage,
   ParticipantMediaUpdateMessage,
-  UserJoinedMessage, 
+  UserJoinedMessage,
+  UserLeftMessage,
 } from '../types';
 
 type MessageHandler = (message: ServerMessage) => void;
@@ -38,6 +39,7 @@ type RoomsListHandler = (rooms: RoomsListMessage) => void;
 type ConfigHandler = (config: ConfigMessage) => void;
 type participantMediaUpdateHandler = (config: ParticipantMediaUpdateMessage) => void;
 type UserJoinedHandler = (message: UserJoinedMessage) => void;
+type UserLeftHandler = (message: UserLeftMessage) => void;
 
 export class SyncPlayService {
   private ws: WebSocket | null = null;
@@ -49,7 +51,8 @@ export class SyncPlayService {
   private configHandlers: Set<ConfigHandler> = new Set();
   private participantMediaUpdateHandlers: Set<participantMediaUpdateHandler> = new Set();
   private userJoinedHandlers: Set<UserJoinedHandler> = new Set();
-  
+  private userLeftHandlers: Set<UserLeftHandler> = new Set();
+
   private reconnectTimeout: number | null = null;
   private shouldReconnect = false;
   private lastJoinMessage: JoinRoomMessage | null = null;
@@ -200,6 +203,11 @@ export class SyncPlayService {
     return () => this.userJoinedHandlers.delete(handler);
   }
 
+  onUserLeft(handler: UserLeftHandler): () => void {
+    this.userLeftHandlers.add(handler);
+    return () => this.userLeftHandlers.delete(handler);
+  }
+
   requestRoomsList(): void {
     const message: GetRoomsMessage = {
       type: 'get-rooms',
@@ -303,13 +311,11 @@ export class SyncPlayService {
         break;
 
       case 'participant-media-update':
-        console.log('🚨 [1. SyncPlay] Received participant-media-update raw message:', message); 
         this.participantMediaUpdateHandlers.forEach((handler) => {
           try {
-            console.log('🚨 [2. SyncPlay] Dispatching to handler');
             handler(message);
           } catch (error) {
-             console.error('[SyncPlay] Error in participant media update handler:', error);
+            console.error('[SyncPlay] Error in participant media update handler:', error);
           }
         });
         break;
@@ -326,9 +332,18 @@ export class SyncPlayService {
         });
         break;
 
+      case 'user-left':
+        this.userLeftHandlers.forEach((handler) => {
+          try {
+            handler(message as UserLeftMessage);
+          } catch (error) {
+            console.error('[SyncPlay] Error in user left handler:', error);
+          }
+        });
+        break;
+
       case 'sync-update':
       case 'playback-control':
-      case 'user-left':
         // These are handled by general message handlers
         break;
 

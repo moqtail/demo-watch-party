@@ -36,6 +36,8 @@ const SUPPORTED_VERSIONS = [0xFF00000E]; //constants -> draft 14
 
 let moqClient: MOQtailClient | null = null;
 
+const activeSubscriptionIds = new Set<bigint>();
+
 async function getMOQClient(): Promise<MOQtailClient> {
   if (!moqClient) {
     // Check WebTransport support before attempting connection
@@ -271,6 +273,24 @@ export const requestFragmentRangeBodyWithMOQ = async (
   }
 };
 
+export const unsubscribeAll = async (): Promise<void> => {
+  if (!moqClient) return;
+
+  console.log(`[moq-api] Unsubscribing from all ${activeSubscriptionIds.size} active tracks...`);
+
+  const promises = Array.from(activeSubscriptionIds).map(async (id) => {
+    try {
+      await moqClient?.unsubscribe(id);
+    } catch (e) {
+      console.warn(`[moq-api] Failed to unsub ID ${id} (might be already closed)`);
+    }
+  });
+
+  await Promise.all(promises);
+  activeSubscriptionIds.clear();
+  console.log('[moq-api] All subscriptions cleared.');
+};
+
 export const subscribeToDemo = async (): Promise<void> => {
   const client = await getMOQClient();
   try {
@@ -324,7 +344,6 @@ export const subscribeToPeer = async (
   const client = await getMOQClient();
   let stop = false;
   let subscriptionRequestId: bigint | undefined; // Store the ID
-  console.log('🚨 [10. API] Client obtained:', !!client);
   // 1. Parse the track name string (e.g. "moqtail/room-1/user-x/video")
   // We assume the last part is the track name, the rest is namespace
   const parts = trackNameStr.split('/');
@@ -356,7 +375,6 @@ export const subscribeToPeer = async (
   });
 
   try {
-    console.log('🚨 [11. API] Sending CLIENT.SUBSCRIBE...');
     const res = await client.subscribe({
       fullTrackName,
       priority: 1,
@@ -368,10 +386,10 @@ export const subscribeToPeer = async (
     if (res instanceof SubscribeError) {
       throw new Error(`Subscribe refused: ${res}`);
     }
-    
+
     subscriptionRequestId = res.requestId;
 
-    console.log('🚨 [11. API] Subscribe accepted by relay! Starting read loop...');
+    activeSubscriptionIds.add(subscriptionRequestId);
 
     const reader = res.stream.getReader();
 
@@ -381,9 +399,6 @@ export const subscribeToPeer = async (
         while (!stop) {
           const { done, value: moqtObject } = await reader.read();
           if (done) break;
-
-          console.log(`[moq-api] 📥 Received: G=${moqtObject?.location.group} O=${moqtObject?.location.object} Payload=${moqtObject?.payload?.byteLength}`);
-
           if (moqtObject && moqtObject.payload) {
 
             const headers = ExtensionHeaders.fromKeyValuePairs(moqtObject.extensionHeaders ?? []);
@@ -391,7 +406,7 @@ export const subscribeToPeer = async (
             const configHeader = headers.find((h) => ExtensionHeader.isVideoConfig(h));
             const isKey = headers.some((h) => ExtensionHeader.isVideoFrameMarking(h) && h.value === 1n);
 
-        
+
 
             // 3. Configure Decoder if we found the config
             if (!isConfigured && configHeader?.config) {
@@ -413,7 +428,7 @@ export const subscribeToPeer = async (
               });
 
               decoder.decode(chunk);
-            }else{
+            } else {
               console.log("waiting for configuration")
             }
           }
@@ -432,7 +447,8 @@ export const subscribeToPeer = async (
       if (subscriptionRequestId !== undefined) {
         console.log(`[moq-api] Unsubscribing from ID ${subscriptionRequestId}`);
         // Explicitly tell the server we are done
-        client.unsubscribe(subscriptionRequestId).catch(e => 
+        activeSubscriptionIds.delete(subscriptionRequestId);
+        client.unsubscribe(subscriptionRequestId).catch(e =>
           console.warn('[moq-api] Unsubscribe failed:', e)
         );
       }
@@ -440,6 +456,72 @@ export const subscribeToPeer = async (
 
   } catch (e) {
     console.error('[moq-api] Subscribe failed:', e);
+    throw e;
+  }
+};
+
+export const subscribeToChat = async (
+  trackNameStr: string,
+  onMessage: (text: string) => void
+): Promise<() => void> => {
+  const client = await getMOQClient();
+  let stop = false;
+  let subscriptionRequestId: bigint | undefined;
+  const parts = trackNameStr.split('/');
+  const trackName = parts.pop() || '';
+  const namespaceStr = parts.join('/');
+
+  const namespace = Tuple.fromUtf8Path(namespaceStr);
+  const fullTrackName = FullTrackName.tryNew(namespace, trackName);
+
+  console.log('[moq-api] Subscribing to Chat:', fullTrackName.toString());
+
+  try {
+    const res = await client.subscribe({
+      fullTrackName,
+      priority: 0,
+      groupOrder: GroupOrder.Original,
+      filterType: FilterType.LatestObject, // Get latest messages
+      forward: true,
+    });
+
+    if (res instanceof SubscribeError) {
+      throw new Error(`Chat Subscribe refused: ${res}`);
+    }
+
+    subscriptionRequestId = res.requestId;
+    activeSubscriptionIds.add(subscriptionRequestId);
+    const reader = res.stream.getReader();
+    const decoder = new TextDecoder();
+
+    (async () => {
+      try {
+        while (!stop) {
+          const { done, value: moqtObject } = await reader.read();
+          if (done) break;
+
+          if (moqtObject && moqtObject.payload) {
+            const text = decoder.decode(moqtObject.payload);
+            onMessage(text);
+          }
+        }
+      } catch (err) {
+        console.error('[moq-api] Chat stream error:', err);
+      } finally {
+        reader.releaseLock();
+      }
+    })();
+
+    return () => {
+      stop = true;
+      if (subscriptionRequestId !== undefined) {
+        client.unsubscribe(subscriptionRequestId).catch(() => { });
+        activeSubscriptionIds.delete(subscriptionRequestId);
+      }
+    };
+
+  } catch (e) {
+    console.error('[moq-api] Chat subscribe failed:', e);
     throw e;
   }
 };
