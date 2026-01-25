@@ -1,19 +1,66 @@
+# Dependencies
 # Ignore apps (relay builds from git clone, not local files)
 apps
 node_modules
+**/node_modules
+
+# Build outputs
+dist
+**/dist
+
+# Environment and secrets
+.env*
+
+# Logs
+*.log
+npm-debug.log*
+
+# Documentation
+**/**/*.md
 target
 
 # Git
 .git
 .gitignore
+.gitattributes
 
+# Docker files (prevent recursive copying)
+Dockerfile*
+docker-compose*
+.dockerignore
+
+# IDE and editor configs
+.idea
 # IDE
 .vscode
-.idea
+*.swp
+*.swo
+*~
+
+# OS files
+**/.DS_Store
+Thumbs.db
+
+# Test and coverage
+coverage
+.nyc_output
+**/*.test.ts
+**/*.spec.ts
+__tests__
 
 # Misc
+misc
+*.pdf
+.prettierrc
+.eslintcache
+*.tsbuildinfo
 *.md
-*.log
-.env*
 
+# Rust specific
+**/*.rs.bk
+
+# Temporary files
+tmp
+temp
+*.tmp
 **/*.md

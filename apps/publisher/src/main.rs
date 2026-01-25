@@ -22,7 +22,7 @@ use warp::Filter;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).expect("usage: idx <file>");
     let idx = indexer::build_index(&path)?;
-    //println!("Indexed {} fragments", idx.frags.len());
+    println!("Indexed {} fragments", idx.frags.len());
 
     let mp4_path = Arc::new(path);
     let idx = Arc::new(idx);
