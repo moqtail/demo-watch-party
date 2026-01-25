@@ -23,12 +23,106 @@ import {
   Location,
   LiveTrackSource,
   PublishNamespaceError,
+  ExtensionHeaders,
 } from 'moqtail-ts';
 
 const SUPPORTED_VERSIONS = [0xFF00000E]; // MOQT draft 14
 
+interface PublisherSession {
+  videoController: ReadableStreamDefaultController<MoqtObject>;
+  videoGroupId: number;
+  videoObjectId: bigint;
+  audioController: ReadableStreamDefaultController<MoqtObject>;
+  audioGroupId: number;
+  audioObjectId: bigint;
+  chatController: ReadableStreamDefaultController<MoqtObject>; // <--- ADD THIS
+  chatGroupId: number;
+  chatObjectId: bigint;
+}
+let currentSession: PublisherSession | null = null;
+
 // Singleton publisher client (separate from subscriber client)
 let publisherClient: MOQtailClient | null = null;
+
+export async function initializePublisherSession(
+  moqClient: MOQtailClient,
+  roomId: string,
+  userId: string
+): Promise<void> {
+  if (currentSession) return;
+
+  console.log('[WebcamPublisher] Initializing persistent tracks...');
+
+  // --- Setup Video Track ---
+  let vCtrl: ReadableStreamDefaultController<MoqtObject>;
+  const videoStream = new ReadableStream<MoqtObject>({
+    start(c) { vCtrl = c; }
+  });
+
+  const videoTrackName = generateTrackName(roomId, userId, 'video');
+  const fullVideoName = createFullTrackName(videoTrackName);
+
+  await moqClient.publishNamespace(fullVideoName.namespace);
+
+  moqClient.addOrUpdateTrack({
+    fullTrackName: fullVideoName,
+    forwardingPreference: ObjectForwardingPreference.Subgroup,
+    trackSource: { live: new LiveTrackSource(videoStream) },
+    publisherPriority: 128,
+    // Fix alias to be consistent (e.g. derive from numeric ID or just fixed random)
+    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 1000),
+  });
+
+  // --- Setup Audio Track ---
+  let aCtrl: ReadableStreamDefaultController<MoqtObject>;
+  const audioStream = new ReadableStream<MoqtObject>({
+    start(c) { aCtrl = c; }
+  });
+
+  const audioTrackName = generateTrackName(roomId, userId, 'audio');
+  const fullAudioName = createFullTrackName(audioTrackName);
+
+  moqClient.addOrUpdateTrack({
+    fullTrackName: fullAudioName,
+    forwardingPreference: ObjectForwardingPreference.Subgroup,
+    trackSource: { live: new LiveTrackSource(audioStream) },
+    publisherPriority: 128,
+    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 2000),
+  });
+
+  // --- Setup Chat Track ---
+
+  let cCtrl: ReadableStreamDefaultController<MoqtObject>;
+  const chatStream = new ReadableStream<MoqtObject>({
+    start(c) { cCtrl = c; }
+  });
+
+  const chatTrackName = generateTrackName(roomId, userId, 'text');
+  const fullChatName = createFullTrackName(chatTrackName);
+
+  moqClient.addOrUpdateTrack({
+    fullTrackName: fullChatName,
+    forwardingPreference: ObjectForwardingPreference.Subgroup,
+    trackSource: { live: new LiveTrackSource(chatStream) },
+    publisherPriority: 128,
+    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 3000), // Random alias
+  });
+
+  currentSession = {
+    videoController: vCtrl!,
+    videoGroupId: 0,
+    videoObjectId: 0n,
+    audioController: aCtrl!,
+    audioGroupId: 0,
+    audioObjectId: 0n,
+    chatController: cCtrl!,
+    chatGroupId: 0,
+    chatObjectId: 0n,
+  };
+
+  console.log('[WebcamPublisher] Persistent tracks initialized.');
+}
+
 
 /**
  * Connect to the MOQT relay for publishing
@@ -40,7 +134,7 @@ export async function connectToRelayForPublishing(url: string): Promise<MOQtailC
   }
 
   console.log('[WebcamPublisher] Connecting to relay for publishing:', url);
-  
+
   publisherClient = await MOQtailClient.new({
     url,
     supportedVersions: SUPPORTED_VERSIONS,
@@ -72,15 +166,18 @@ export async function disconnectPublisher(): Promise<void> {
   if (publisherClient) {
     try {
       await publisherClient.disconnect();
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
     } catch (e) {
       // Ignore disconnect errors
     }
     publisherClient = null;
+    currentSession = null;
+    console.log('[WebcamPublisher] Publisher session reset.');
   }
 }
 
 // Generate a unique track name for a user in a room
-export function generateTrackName(roomId: string, userId: string, trackType: 'video' | 'audio'): string {
+export function generateTrackName(roomId: string, userId: string, trackType: 'video' | 'audio' | 'text'): string {
   return `watchparty/${roomId}/${userId}/${trackType}`;
 }
 
@@ -96,209 +193,105 @@ function createFullTrackName(trackPath: string): FullTrackName {
  * Start publishing webcam video to the MOQT relay
  */
 export async function startVideoPublisher(
-  moqClient: MOQtailClient,
+  moqClient: MOQtailClient, // Kept for signature compatibility, unused
   stream: MediaStream,
-  trackPath: string,
+  trackPath: string, // Unused, we use the session
 ): Promise<{ stop: () => Promise<void> }> {
-  const fullTrackName = createFullTrackName(trackPath);
-  
-  let videoStreamController: ReadableStreamDefaultController<MoqtObject> | null = null;
-  let videoGroupId = 0;
-  let videoObjectId = 0n;
-  let frameCounter = 0;
+
+  if (!currentSession) {
+    throw new Error("Publisher Session not initialized! Call initializePublisherSession first.");
+  }
+
+  const session = currentSession;
   let encoderActive = true;
   let videoEncoder: VideoEncoder | null = null;
   let videoReader: ReadableStreamDefaultReader<VideoFrame> | null = null;
+  let cachedVideoConfig: Uint8Array | null = null;
 
-  // Create ReadableStream for video
-  const videoStream = new ReadableStream<MoqtObject>({
-    start(controller) {
-      videoStreamController = controller;
+  // --- Encoder Setup ---
+  videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      if (!encoderActive) return;
+
+      const isKeyFrame = chunk.type === 'key';
+      if (isKeyFrame) {
+        session.videoGroupId++;
+        session.videoObjectId = 0n;
+      }
+
+      if (meta?.decoderConfig?.description) {
+        cachedVideoConfig = new Uint8Array(meta.decoderConfig.description as ArrayBuffer);
+      }
+
+      const frameData = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(frameData);
+
+      const locHeaders = new ExtensionHeaders();
+      locHeaders.addCaptureTimestamp(Number(BigInt(Date.now())));
+      locHeaders.addVideoFrameMarking(isKeyFrame ? 1 : 0);
+
+      if (isKeyFrame && cachedVideoConfig) {
+        locHeaders.addVideoConfig(cachedVideoConfig);
+      }
+
+      try {
+        const fullTrackName = createFullTrackName(trackPath); // Re-create just for object wrapper
+        const moqt = MoqtObject.newWithPayload(
+          fullTrackName,
+          new Location(BigInt(session.videoGroupId), session.videoObjectId++),
+          128,
+          ObjectForwardingPreference.Subgroup,
+          BigInt(Date.now()),
+          locHeaders.build(),
+          frameData,
+        );
+
+        if (session.videoGroupId % 1 === 0) { // Log every group/frame to be sure
+          console.log(`[Publisher] 📤 Enqueueing Group=${session.videoGroupId} Obj=${session.videoObjectId} Size=${chunk.byteLength}`);
+        }
+        // PUSH TO PERSISTENT CONTROLLER
+        session.videoController.enqueue(moqt);
+      } catch (e) {
+        console.error('[WebcamPublisher] Enqueue error:', e);
+      }
     },
-    cancel() {
-      videoStreamController = null;
-    },
+    error: (e) => console.error('[WebcamPublisher] Encoder error:', e),
   });
 
-  // Register track with relay using LiveTrackSource pattern
-  const videoContentSource = new LiveTrackSource(videoStream);
-  
-  moqClient.addOrUpdateTrack({
-    fullTrackName,
-    forwardingPreference: ObjectForwardingPreference.Subgroup,
-    trackSource: { live: videoContentSource },
-    publisherPriority: 128,
-    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 1000),
-  });
+  videoEncoder.configure(window.appSettings.videoEncoderConfig);
 
-  // Publish the namespace
-  try {
-    const publishResult = await moqClient.publishNamespace(fullTrackName.namespace);
-    if (publishResult instanceof PublishNamespaceError) {
-      console.warn('[WebcamPublisher] PublishNamespace error:', publishResult);
-    } else {
-      console.log('[WebcamPublisher] Namespace published successfully');
-    }
-  } catch (error) {
-    console.warn('[WebcamPublisher] PublishNamespace failed (may already be published):', error);
-  }
-
-  console.log('[WebcamPublisher] Registered video track:', trackPath);
-
-  // Create VideoEncoder
-  const createVideoEncoder = () => {
-    const config = window.appSettings.videoEncoderConfig;
-    
-    videoEncoder = new VideoEncoder({
-      output: (chunk, _meta) => {
-        if (!encoderActive || !videoStreamController) {
-          console.warn('[WebcamPublisher] Skipping frame - encoder inactive or no controller');
-          return;
-        }
-
-        // Increment group on keyframes
-        if (chunk.type === 'key') {
-          videoGroupId++;
-          videoObjectId = 0n;
-          console.log('[WebcamPublisher] Keyframe - new group:', videoGroupId);
-        }
-
-        // Copy frame data
-        const frameData = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(frameData);
-
-        // Build extension headers (simplified - capture timestamp)
-        const captureTime = BigInt(Date.now());
-
-        // Create MoqtObject and enqueue
-        try {
-          const moqt = MoqtObject.newWithPayload(
-            fullTrackName,
-            new Location(BigInt(videoGroupId), videoObjectId++),
-            128, // publisherPriority
-            ObjectForwardingPreference.Subgroup,
-            captureTime,
-            null, // extension headers (simplified)
-            frameData,
-          );
-          videoStreamController.enqueue(moqt);
-          
-          // Log every 25 frames (once per second at 25fps)
-          if (Number(videoObjectId) % 25 === 0) {
-            console.log(`[WebcamPublisher] Published frame group=${videoGroupId} object=${videoObjectId} size=${frameData.byteLength}`);
-          }
-        } catch (e) {
-          console.error('[WebcamPublisher] Error enqueueing video frame:', e);
-        }
-      },
-      error: (error) => {
-        console.error('[WebcamPublisher] VideoEncoder error:', error);
-      },
-    });
-
-    videoEncoder.configure(config);
-    console.log('[WebcamPublisher] VideoEncoder configured:', config);
-  };
-
-  createVideoEncoder();
-
-  // Get video track and create reader using MediaStreamTrackProcessor
+  // --- Reader Setup ---
   const videoTrack = stream.getVideoTracks()[0];
-  if (!videoTrack) {
-    throw new Error('No video track available in stream');
-  }
-
-  // Check for MediaStreamTrackProcessor support
-  if (typeof (window as any).MediaStreamTrackProcessor === 'undefined') {
-    throw new Error('MediaStreamTrackProcessor is not supported in this browser');
-  }
-
   const processor = new (window as any).MediaStreamTrackProcessor({ track: videoTrack });
   videoReader = processor.readable.getReader();
-  console.log('[WebcamPublisher] MediaStreamTrackProcessor created, starting read loop');
+  let frameCounter = 0;
 
-  // Read and encode loop
-  const readAndEncode = async () => {
-    console.log('[WebcamPublisher] Read/encode loop started');
+  (async () => {
     while (encoderActive) {
       try {
         const result = await videoReader!.read();
-        if (result.done) {
-          console.log('[WebcamPublisher] Video reader done');
-          break;
-        }
+        if (result.done) break;
 
         const frame = result.value as VideoFrame;
-        
-        // Insert keyframe every 50 frames (2s at 25fps)
         const insertKeyframe = frameCounter % 50 === 0;
-        
-        try {
-          if (videoEncoder && videoEncoder.state === 'configured') {
-            videoEncoder.encode(frame, { keyFrame: insertKeyframe });
-            frameCounter++;
-            
-            // Log every 100 frames
-            if (frameCounter % 100 === 0) {
-              console.log(`[WebcamPublisher] Encoded ${frameCounter} frames`);
-            }
-          } else {
-            console.warn('[WebcamPublisher] Encoder not ready, state:', videoEncoder?.state);
-          }
-        } catch (encodeError) {
-          console.error('[WebcamPublisher] Error encoding frame:', encodeError);
-        } finally {
-          frame.close();
+
+        if (videoEncoder && videoEncoder.state === 'configured') {
+          videoEncoder.encode(frame, { keyFrame: insertKeyframe });
+          frameCounter++;
         }
-      } catch (readError) {
-        if (encoderActive) {
-          console.error('[WebcamPublisher] Error reading frame:', readError);
-        }
-        break;
-      }
+        frame.close();
+      } catch (e) { break; }
     }
-    console.log('[WebcamPublisher] Read/encode loop ended');
-  };
+  })();
 
-  // Start the read loop
-  readAndEncode();
-  console.log('[WebcamPublisher] Video publishing started:', trackPath);
-
-  // Return stop function
   return {
     stop: async () => {
-      console.log('[WebcamPublisher] Stopping video publisher...');
+      console.log('[WebcamPublisher] Stopping video encoder only (keeping track alive)...');
       encoderActive = false;
+      if (videoReader) await videoReader.cancel().catch(() => { });
+      if (videoEncoder) { await videoEncoder.flush().catch(() => { }); videoEncoder.close(); }
 
-      if (videoReader) {
-        try {
-          await videoReader.cancel();
-        } catch (e) {
-          // Ignore cancel errors
-        }
-        videoReader = null;
-      }
-
-      if (videoEncoder) {
-        try {
-          await videoEncoder.flush();
-          videoEncoder.close();
-        } catch (e) {
-          // Ignore close errors
-        }
-        videoEncoder = null;
-      }
-
-      if (videoStreamController) {
-        try {
-          videoStreamController.close();
-        } catch (e) {
-          // Ignore close errors
-        }
-        videoStreamController = null;
-      }
-
-      console.log('[WebcamPublisher] Video publisher stopped');
+      // CRITICAL: DO NOT CLOSE videoController!
     },
   };
 }
@@ -312,7 +305,7 @@ export async function startAudioPublisher(
   trackPath: string,
 ): Promise<{ stop: () => Promise<void> }> {
   const fullTrackName = createFullTrackName(trackPath);
-  
+
   let audioStreamController: ReadableStreamDefaultController<MoqtObject> | null = null;
   let audioGroupId = 0;
   let audioObjectId = 0n;
@@ -338,7 +331,7 @@ export async function startAudioPublisher(
 
   // Register track with relay
   const audioContentSource = new LiveTrackSource(audioStream);
-  
+
   moqClient.addOrUpdateTrack({
     fullTrackName,
     forwardingPreference: ObjectForwardingPreference.Subgroup,
@@ -399,16 +392,16 @@ export async function startAudioPublisher(
   // Setup Web Audio API to capture audio
   audioContext = new AudioContext({ sampleRate: 48000 });
   const source = audioContext.createMediaStreamSource(stream);
-  
+
   // Create a script processor to capture audio data
   const BUFFER_SIZE = 960; // 20ms at 48kHz
   const scriptNode = audioContext.createScriptProcessor(BUFFER_SIZE, 1, 1);
-  
+
   scriptNode.onaudioprocess = (event) => {
     if (!encoderActive || !audioEncoder) return;
-    
+
     const inputData = event.inputBuffer.getChannelData(0);
-    
+
     try {
       const audioData = new AudioData({
         format: 'f32',
@@ -418,7 +411,7 @@ export async function startAudioPublisher(
         timestamp: performance.now() * 1000,
         data: inputData.buffer,
       });
-      
+
       audioEncoder.encode(audioData);
       audioData.close();
     } catch (e) {
@@ -428,7 +421,7 @@ export async function startAudioPublisher(
 
   source.connect(scriptNode);
   scriptNode.connect(audioContext.destination);
-  
+
   console.log('[WebcamPublisher] Audio publishing started:', trackPath);
 
   // Return stop function
@@ -471,6 +464,32 @@ export async function startAudioPublisher(
   };
 }
 
+export function sendChatMessage(roomId: string, userId: string, messageText: string) {
+  if (!currentSession) return;
+
+  const session = currentSession;
+  const payload = new TextEncoder().encode(messageText);
+
+  // Re-create full name just for the object wrapper
+  const trackPath = generateTrackName(roomId, userId, 'text');
+  const fullTrackName = createFullTrackName(trackPath);
+
+  try {
+    const moqt = MoqtObject.newWithPayload(
+      fullTrackName,
+      new Location(BigInt(session.chatGroupId++), 0n), // New group for every message
+      128,
+      ObjectForwardingPreference.Subgroup,
+      BigInt(Date.now()),
+      null,
+      payload,
+    );
+    session.chatController.enqueue(moqt);
+    console.log('[WebcamPublisher] Sent chat message:', messageText);
+  } catch (e) {
+    console.error('[WebcamPublisher] Error sending chat:', e);
+  }
+}
 /**
  * Get user media (webcam + mic)
  */
@@ -479,7 +498,7 @@ export async function getUserMediaStream(
   audio: boolean = true,
 ): Promise<MediaStream> {
   const constraints: MediaStreamConstraints = {};
-  
+
   if (video) {
     constraints.video = {
       width: { ideal: 640 },
@@ -487,7 +506,7 @@ export async function getUserMediaStream(
       frameRate: { ideal: 25 },
     };
   }
-  
+
   if (audio) {
     constraints.audio = {
       sampleRate: 48000,

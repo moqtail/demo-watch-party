@@ -15,13 +15,16 @@
  */
 
 import { useEffect, useState, useRef, useCallback } from 'react'
-import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage, ParticipantMediaUpdateMessage } from '../types'
+import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
   subscribeToDemo,
   requestInitWithMOQ,
   requestFragmentRangeBodyWithMOQ,
   fetchRangeStreamingWithMOQ,
+  subscribeToPeer,
+  subscribeToChat,
+  unsubscribeAll,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -35,6 +38,8 @@ import {
   stopMediaStream,
   connectToRelayForPublishing,
   disconnectPublisher,
+  initializePublisherSession,
+  sendChatMessage,
 } from '../hooks/useWebcamPublisher'
 import '../MP4Requester.css'
 import './App.css'
@@ -66,6 +71,25 @@ function App() {
 
   const [relaySubscribed, setRelaySubscribed] = useState(false)
   const hasAutoSubscribedRef = useRef(false)
+
+  // Track which peers we are currently subscribed to
+  const subscriptionsRef = useRef<Set<string>>(new Set());
+
+  // Track cleanup functions (to stop decoders when users leave/turn off cam)
+  const subscriptionCleanupsRef = useRef<Record<string, () => void>>({});
+
+  // Initialize the canvas map (you were using this but didn't define it)
+  const remoteCanvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({});
+
+  const publisherSessionInitialized = useRef(false);
+
+  // State for chat
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatMessage, setChatMessage] = useState('');
+  const [chatHistory, setChatHistory] = useState<{ sender: string, text: string, time: string }[]>([]);
+
+  // Ref to track active chat subscriptions so we don't duplicate them
+  const chatSubscriptionsRef = useRef<Set<string>>(new Set());
 
   // Routing state
   const [currentPage, setCurrentPage] = useState<'lobby' | 'room'>('lobby')
@@ -128,6 +152,69 @@ function App() {
   const audioTrackNameRef = useRef<string | null>(null)
 
   // ============ UTILITY FUNCTIONS ============
+
+  const waitForCanvas = async (userId: string, timeoutMs = 3000): Promise<HTMLCanvasElement> => {
+    const start = Date.now();
+
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        const canvas = remoteCanvasRefs.current[userId];
+        if (canvas) {
+          resolve(canvas);
+          return;
+        }
+
+        if (Date.now() - start > timeoutMs) {
+          reject(new Error(`Timed out waiting for canvas for user ${userId}`));
+          return;
+        }
+
+        requestAnimationFrame(check); // Check again on next frame
+      };
+
+      check();
+    });
+  };
+
+  const handleRemoteSubscription = useCallback(async (userId: string, trackName: string, canvas: HTMLCanvasElement) => {
+
+    if (subscriptionsRef.current.has(userId)) return;
+
+    try {
+      console.log(`[App] Starting subscription for user ${userId} on track ${trackName}`);
+      subscriptionsRef.current.add(userId);
+
+      // Call the API function we just wrote
+      const cleanup = await subscribeToPeer(trackName, canvas);
+      // Store cleanup
+      subscriptionCleanupsRef.current[userId] = cleanup;
+
+    } catch (err) {
+      console.error(`[App] Failed to subscribe to ${userId}:`, err);
+      subscriptionsRef.current.delete(userId);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Only run if we are in a room, have a user ID, and haven't initialized yet
+    if (roomState?.roomId && roomState?.userId && !publisherSessionInitialized.current) {
+      const init = async () => {
+        try {
+          console.log('[App] Initializing Publisher Session...');
+          // 1. Get the client (Singleton)
+          const client = await connectToRelayForPublishing(window.appSettings.relayUrl);
+
+          // 2. Create the persistent tracks (Video & Audio & Text)
+          await initializePublisherSession(client, roomState.roomId, roomState.userId);
+
+          publisherSessionInitialized.current = true;
+        } catch (e) {
+          console.error('[App] Failed to init publisher session:', e);
+        }
+      };
+      init();
+    }
+  }, [roomState?.roomId, roomState?.userId]);
 
   // Sync URL with state
   useEffect(() => {
@@ -412,7 +499,7 @@ function App() {
               console.log(`[App] [Sync] Clearing MSE buffer [${start.toFixed(2)}, ${end.toFixed(2)}]`)
               sb.remove(start, end)
             }
-            } else {
+          } else {
             console.warn('[App] [Sync] SourceBuffer is updating, cannot clear immediately on seek')
           }
         } catch (e) {
@@ -501,42 +588,6 @@ function App() {
       }
     })
 
-    service.onMessage((message) => {
-      if (message.type === 'user-joined') {
-        setRoomState((currentState) => {
-          if (currentState) {
-            //console.log('[App] User joined:', message.userName)
-            return {
-              ...currentState,
-              totalUsers: message.totalUsers,
-            }
-          }
-          return currentState
-        })
-      } else if (message.type === 'user-left') {
-        setRoomState((currentState) => {
-          if (currentState) {
-            //console.log('[App] User left:', message.userName)
-            const updatedState = {
-              ...currentState,
-              totalUsers: message.totalUsers,
-            }
-
-            if (message.newLeaderId) {
-              if (message.newLeaderId === currentState.userId) {
-                //console.log('[App] Promoted to leader')
-                setUserRole('leader')
-                updatedState.role = 'leader'
-              }
-              updatedState.leaderId = message.newLeaderId
-            }
-
-            return updatedState
-          }
-          return currentState
-        })
-      }
-    })
 
     service.onError((error) => {
       console.error('[App] Sync error:', error)
@@ -553,6 +604,91 @@ function App() {
       //console.log('[App] Server config received:', response.config)
       setServerConfig(response.config)
     })
+
+    service.onUserJoined((message) => {
+
+      // 1. Update Total Count
+      setRoomState((currentState) => {
+        if (!currentState) return currentState;
+        if (currentState.users.some(u => u.id === message.userId)) {
+          return currentState;
+        }
+        const newUser = {
+          id: message.userId,
+          name: message.userName,
+          isCameraOn: false,
+          isMicOn: false,
+          videoTrackName: null,
+          audioTrackName: null,
+          role: 'follower' as const // Default role
+        };
+
+
+        return { ...currentState, totalUsers: message.totalUsers, users: [...currentState.users, newUser] };
+      });
+
+      // 2. Add New Participant to Grid
+      setParticipants((prev) => {
+        if (prev.some(p => p.id === message.userId)) return prev;
+
+        return [...prev, {
+          id: message.userId,
+          name: message.userName,
+          isLocal: false,
+          isCameraOn: false, // Wait for media-update
+          isMicOn: false,
+          videoTrackName: null,
+          audioTrackName: null,
+        }];
+      });
+    });
+
+    service.onUserLeft((message) => {
+      console.log('[App] ✌️ User Left:', message.userId);
+
+      // 1. Clean up Video/Audio Subscription
+      const cleanup = subscriptionCleanupsRef.current[message.userId];
+      if (cleanup) {
+        console.log(`[App] Cleaning up subscriptions for ${message.userId}`);
+        cleanup();
+        delete subscriptionCleanupsRef.current[message.userId];
+      }
+      subscriptionsRef.current.delete(message.userId);
+
+      // 2. Clean up Chat Subscription
+      // (Since we didn't store chat cleanup fns, just remove the lock so we could re-sub if they come back)
+      chatSubscriptionsRef.current.delete(message.userId);
+
+      // 3. Remove Canvas Ref
+      if (remoteCanvasRefs.current[message.userId]) {
+        delete remoteCanvasRefs.current[message.userId];
+      }
+
+      // 4. Update Room State (This triggers the UI update)
+      setRoomState((currentState) => {
+        if (!currentState) return currentState;
+
+        const updatedUsers = currentState.users.filter(u => u.id !== message.userId);
+
+        const updatedState = {
+          ...currentState,
+          users: updatedUsers, // <--- IMPORTANT: Remove them from the list!
+          totalUsers: message.totalUsers,
+        };
+
+        // Handle Leader Promotion
+        if (message.newLeaderId) {
+          updatedState.leaderId = message.newLeaderId;
+          if (message.newLeaderId === currentState.userId) {
+            console.log('[App] You have been promoted to Leader!');
+            setUserRole('leader');
+            updatedState.role = 'leader';
+          }
+        }
+
+        return updatedState;
+      });
+    });
 
     return () => {
       service.disconnect()
@@ -655,9 +791,17 @@ function App() {
     setIsCameraOn(false)
     setIsMicOn(false)
     setParticipants([])
-    
+
     // Disconnect publisher client
     await disconnectPublisher()
+
+    publisherSessionInitialized.current = false;
+
+    await unsubscribeAll();
+
+    subscriptionsRef.current.clear();
+    chatSubscriptionsRef.current.clear();
+    subscriptionCleanupsRef.current = {};
 
     // Clean up video resources
     if (videoUrl) {
@@ -671,6 +815,10 @@ function App() {
         console.warn('[App] Failed to end MediaSource:', e)
       }
     }
+
+    setChatHistory([]); // <--- Wipe the messages
+    setIsChatOpen(false); // <--- Close the sidebar
+    setChatMessage(''); // <--- Clear any draft text
 
     // Reset refs and state
     mediaSourceRef.current = null
@@ -725,13 +873,16 @@ function App() {
 
   // ============ WEBCAM HANDLERS ============
 
-  const sendMediaStateUpdate = useCallback(() => {
+  const sendMediaStateUpdate = useCallback((overrideCamera?: boolean, overrideMic?: boolean) => {
     if (!syncService || !roomState) return
+
+    const targetCamera = overrideCamera ?? isCameraOn;
+    const targetMic = overrideMic ?? isMicOn;
 
     const message: MediaStateUpdateMessage = {
       type: 'media-state-update',
-      isCameraOn,
-      isMicOn,
+      isCameraOn: targetCamera,
+      isMicOn: targetMic,
       videoTrackName: videoTrackNameRef.current,
       audioTrackName: audioTrackNameRef.current,
     }
@@ -752,7 +903,9 @@ function App() {
 
         // Stop video track only
         if (localStreamRef.current) {
-          localStreamRef.current.getVideoTracks().forEach(track => track.stop())
+          localStreamRef.current.getVideoTracks().forEach(track => {
+            track.stop();
+          })
         }
 
         // Clear local video preview
@@ -763,13 +916,14 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.log('[App] Camera stopped')
+        setTimeout(() => sendMediaStateUpdate(false, undefined), 100)
       } else {
         // Start camera - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
 
         // Get video stream (keep audio if already active)
         let stream = localStreamRef.current
-        if (!stream || stream.getVideoTracks().length === 0) {
+        if (!stream || stream.getVideoTracks().length === 0 || stream.getVideoTracks()[0].readyState === 'ended') {
           stream = await getUserMediaStream(true, isMicOn)
           localStreamRef.current = stream
         }
@@ -783,13 +937,14 @@ function App() {
         const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
         videoTrackNameRef.current = trackPath
         videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
-        
+
         setIsCameraOn(true)
+        setTimeout(() => sendMediaStateUpdate(true, undefined), 100)
         console.log('[App] Camera started, publishing to:', trackPath)
       }
 
       // Send media state update after state change
-      setTimeout(() => sendMediaStateUpdate(), 100)
+      // setTimeout(() => sendMediaStateUpdate(), 100)
     } catch (error) {
       console.error('[App] Error toggling camera:', error)
     }
@@ -823,7 +978,7 @@ function App() {
         if (!stream || stream.getAudioTracks().length === 0) {
           stream = await getUserMediaStream(isCameraOn, true)
           localStreamRef.current = stream
-          
+
           // Update video preview if camera was on
           if (localVideoRef.current && isCameraOn) {
             localVideoRef.current.srcObject = stream
@@ -834,7 +989,7 @@ function App() {
         const trackPath = generateTrackName(currentRoomId, roomState.userId, 'audio')
         audioTrackNameRef.current = trackPath
         audioPublisherRef.current = await startAudioPublisher(publisherClient, stream, trackPath)
-        
+
         setIsMicOn(true)
         console.log('[App] Microphone started, publishing to:', trackPath)
       }
@@ -866,42 +1021,116 @@ function App() {
     setParticipants(newParticipants)
   }, [roomState])
 
-  // Handle participant media updates from server
   useEffect(() => {
-    if (!syncService) return
+    if (!syncService) return;
 
-    const handleMessage = (event: MessageEvent) => {
-      try {
-        const message = JSON.parse(event.data)
-        
-        if (message.type === 'participant-media-update') {
-          const update = message as ParticipantMediaUpdateMessage
-          setParticipants(prev => 
-            prev.map(p => 
-              p.id === update.userId 
-                ? {
-                    ...p,
-                    isCameraOn: update.isCameraOn,
-                    isMicOn: update.isMicOn,
-                    videoTrackName: update.videoTrackName,
-                    audioTrackName: update.audioTrackName,
-                  }
-                : p
-            )
-          )
+    // Use the service method instead of raw websockets
+    const unsubscribe = syncService.onParticipantMediaUpdate((update) => {
+      // 1. Update React State (UI)
+      setParticipants(prev =>
+        prev.map(p =>
+          p.id === update.userId
+            ? {
+              ...p,
+              isCameraOn: update.isCameraOn,
+              isMicOn: update.isMicOn,
+              videoTrackName: update.videoTrackName,
+              audioTrackName: update.audioTrackName,
+            }
+            : p
+        )
+      );
+
+      const trackName = update.videoTrackName || `moqtail/${roomState?.roomId}/${update.userId}/video`;
+
+      const isRemoteUser = update.userId !== roomState?.userId;
+      // 2. Handle Subscription Logic
+      if (update.isCameraOn && isRemoteUser && trackName) {
+
+        if (subscriptionCleanupsRef.current[update.userId]) return;
+
+        setTimeout(async () => {
+          const canvas = remoteCanvasRefs.current[update.userId];
+
+          // Pass the track name from the update message!
+          if (canvas && trackName) {
+            await handleRemoteSubscription(update.userId, trackName, canvas);
+          }
+        }, 50);
+      } else {
+        const cleanup = subscriptionCleanupsRef.current[update.userId];
+        if (cleanup) {
+          console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
+          cleanup(); // <--- Kill the subscription
+          delete subscriptionCleanupsRef.current[update.userId]; // <--- Clear the ref so we can sub again later
+          // 2. CRITICAL FIX: Clear the ID from the Set so we can subscribe again later!
+          subscriptionsRef.current.delete(update.userId);
         }
-      } catch (e) {
-        // Ignore parse errors
       }
-    }
+    });
 
-    // Add listener to the underlying WebSocket
-    const ws = syncService.getWebSocket()
-    if (ws) {
-      ws.addEventListener('message', handleMessage)
-      return () => ws.removeEventListener('message', handleMessage)
-    }
-  }, [syncService])
+    return () => {
+      unsubscribe();
+    };
+  }, [syncService, roomState]);
+
+  useEffect(() => {
+    if (!roomState || !roomState.users || !roomState.roomId) return;
+
+    roomState.users.forEach(user => {
+      if (user.id === roomState.userId) return;
+
+      // The Safety Check
+      if (!chatSubscriptionsRef.current.has(user.id)) {
+
+        // Subscribe & Mark
+        chatSubscriptionsRef.current.add(user.id);
+
+        const chatTrack = `watchparty/${roomState.roomId}/${user.id}/text`;
+        console.log('[App] Auto-subscribing to chat for:', user.name);
+
+        const performSubscribe = async (attemptsLeft: number) => {
+          try {
+            await subscribeToChat(chatTrack, (text) => {
+              setChatHistory(prev => [...prev, {
+                sender: user.name,
+                text: text,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              }]);
+            });
+            console.log(`[App] Chat subscription success for ${user.name}`);
+          } catch (e) {
+            console.warn(`[App] Failed to sub to chat for ${user.name}. Attempts left: ${attemptsLeft}`, e);
+
+            if (attemptsLeft > 0) {
+              // Retry delay (keep this at 500ms for subsequent fails)
+              setTimeout(() => performSubscribe(attemptsLeft - 1), 500);
+            } else {
+              chatSubscriptionsRef.current.delete(user.id);
+            }
+          }
+        };
+
+        setTimeout(() => performSubscribe(5), 50);
+      }
+      if (user.isCameraOn && !subscriptionsRef.current.has(user.id)) {
+        console.log('[App] User has camera ON. Waiting for canvas to subscribe:', user.name);
+
+        // Use the helper to wait until the DOM is actually ready
+        waitForCanvas(user.id)
+          .then(async (canvas) => {
+            const trackName = user.videoTrackName || `watchparty/${roomState.roomId}/${user.id}/video`;
+            if (trackName) {
+              await handleRemoteSubscription(user.id, trackName, canvas);
+            }
+          })
+          .catch((e) => {
+            console.warn(`[App] Could not auto-sub to video for ${user.name}:`, e);
+          });
+      }
+    });
+
+  }, [roomState, participants]);
 
   // Cleanup webcam on leave room
   useEffect(() => {
@@ -1083,6 +1312,22 @@ function App() {
       });
     }
   };
+
+  const handleSendMessage = useCallback(() => {
+    if (!chatMessage.trim() || !roomState) return;
+
+    // 1. Send via MOQT
+    sendChatMessage(roomState.roomId, roomState.userId, chatMessage);
+
+    // 2. Add to local UI immediately
+    setChatHistory(prev => [...prev, {
+      sender: 'You',
+      text: chatMessage,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    }]);
+
+    setChatMessage('');
+  }, [chatMessage, roomState]);
 
   // ============ VIDEO EVENT HANDLERS ============
 
@@ -1582,12 +1827,13 @@ function App() {
                 <div className="participant-video-placeholder">
                   {participant.isCameraOn ? (
                     <>
-                      <video 
+                      <canvas
+                        ref={(el) => {
+                          // Store the canvas reference in our map
+                          remoteCanvasRefs.current[participant.id] = el
+                        }}
                         className="participant-video-feed"
-                        autoPlay 
-                        playsInline
-                        poster=""
-                      />
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       <span className="participant-live-indicator">● LIVE</span>
                     </>
                   ) : (
@@ -1604,8 +1850,8 @@ function App() {
                   </span>
                 </div>
                 <div className="participant-controls">
-                  <button 
-                    className="participant-control-btn" 
+                  <button
+                    className="participant-control-btn"
                     title={participant.isMicOn ? "Mute for me" : "Unmute for me"}
                   >
                     {participant.isMicOn ? '🔊' : '🔇'}
@@ -1620,11 +1866,11 @@ function App() {
                 <div className={`participant-video-placeholder ${isCameraOn ? 'participant-video-live' : ''}`}>
                   {isCameraOn ? (
                     <>
-                      <video 
+                      <video
                         ref={localVideoRef}
                         className="participant-video-feed"
-                        autoPlay 
-                        muted 
+                        autoPlay
+                        muted
                         playsInline
                         poster=""
                       />
@@ -1642,14 +1888,14 @@ function App() {
                   <span className="participant-badge participant-badge-you">You</span>
                 </div>
                 <div className="participant-controls participant-controls-self">
-                  <button 
+                  <button
                     className={`participant-control-btn ${isMicOn ? 'active' : ''}`}
                     title={isMicOn ? "Turn off microphone" : "Turn on microphone"}
                     onClick={handleToggleMic}
                   >
                     {isMicOn ? '🎤' : '🔇'}
                   </button>
-                  <button 
+                  <button
                     className={`participant-control-btn ${isCameraOn ? 'active' : ''}`}
                     title={isCameraOn ? "Turn off camera" : "Turn on camera"}
                     onClick={handleToggleCamera}
@@ -1674,6 +1920,65 @@ function App() {
             ))}
           </div>
         </div>
+      )}
+
+      {currentPage === 'room' && (
+        <>
+          {/* Chat Toggle Button */}
+          <button
+            className="fixed bottom-4 right-4 z-50 p-3 bg-blue-600 rounded-full text-white shadow-lg"
+            onClick={() => setIsChatOpen(!isChatOpen)}
+          >
+            💬
+          </button>
+
+          {/* Chat Sidebar */}
+          {isChatOpen && (
+            <div className="fixed right-0 top-0 h-full w-80 bg-gray-900 border-l border-gray-700 flex flex-col z-40 shadow-xl">
+              {/* Header */}
+              <div className="p-4 border-b border-gray-700 flex justify-between items-center text-white">
+                <h3 className="font-semibold">Chat</h3>
+                <button onClick={() => setIsChatOpen(false)} className="text-gray-400 hover:text-white">✕</button>
+              </div>
+
+              {/* Messages */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                {chatHistory.map((msg, i) => (
+                  <div key={i} className={`flex flex-col ${msg.sender === 'You' ? 'items-end' : 'items-start'}`}>
+                    <div className="flex items-center space-x-2 mb-1">
+                      <span className="text-xs font-bold text-gray-400">{msg.sender}</span>
+                      <span className="text-xs text-gray-500">{msg.time}</span>
+                    </div>
+                    <div className={`px-3 py-2 rounded-lg text-sm max-w-[90%] break-words ${msg.sender === 'You' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-200'
+                      }`}>
+                      {msg.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Input */}
+              <div className="p-4 border-t border-gray-700">
+                <div className="flex space-x-2">
+                  <input
+                    type="text"
+                    value={chatMessage}
+                    onChange={(e) => setChatMessage(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
+                    placeholder="Type a message..."
+                    className="flex-1 bg-gray-800 text-white border border-gray-600 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    onClick={handleSendMessage}
+                    className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg"
+                  >
+                    Send
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
     </div>

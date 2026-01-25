@@ -158,6 +158,7 @@ export type ServerMessage =
   | UserLeftMessage
   | ErrorMessage
   | RoomsListMessage
+  | ParticipantMediaUpdateMessage
   | ConfigMessage;
 
 export interface AppSettings {
