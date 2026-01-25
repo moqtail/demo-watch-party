@@ -32,7 +32,8 @@ services:
       - server
       - relay
     build:
-      context: apps/client
+      context: .
+      dockerfile: apps/client/Dockerfile
     ports:
       - "15173:4173"
     restart: always
