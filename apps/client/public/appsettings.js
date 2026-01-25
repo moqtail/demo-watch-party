@@ -11,9 +11,9 @@ window.appSettings = {
   syncMaxAllowedDriftMs: 3000,
   deltaThresholdSeconds: 0.5,
   leaderBroadcastIntervalMs: 100,
-  wsUrl: "ws://localhost:8080",
+  wsUrl: "ws://localhost:15001",
   wsReconnectDelayMs: 3000,
-  relayUrl: "https://localhost:4433",
+  relayUrl: "https://localhost:4448",
   // Webcam video encoder config (360p for low bandwidth)
   videoEncoderConfig: {
     codec: "avc1.42E01F", // H.264 Baseline Level 3.1
