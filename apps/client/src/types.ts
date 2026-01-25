@@ -31,7 +31,12 @@ export interface RequestState {
 export type UserRole = "leader" | "follower";
 
 export interface SyncConfig {
-  deltaThresholdSeconds: number; // Sync tolerance (e.g., 0.5s)
+  // Threshold 1: Below this, we "Stay" (do nothing)
+  deadzoneSeconds: number;
+  // Threshold 2: Above this, we "Skip" (seek). Between deadzone and this, we "Pace".
+  skipThresholdSeconds: number;
+  // Pacing magnitude: e.g. 0.2 means speed up/down by 20% (1.2x or 0.8x)
+  pacingRate: number;
   leaderBroadcastIntervalMs: number; // How often leader sends updates (e.g., 50ms)
   wsUrl: string; // WebSocket server URL
   wsReconnectDelayMs: number; // Reconnection delay

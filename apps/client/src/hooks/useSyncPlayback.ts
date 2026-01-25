@@ -48,14 +48,24 @@ export function useSyncPlayback({
   const syncDeltaRef = useRef<number>(0);
   const [syncDelta, setSyncDelta] = useState<number>(0);
   const broadcastIntervalRef = useRef<number | null>(null);
-  const deltaThresholdRef = useRef<number>(syncConfig.deltaThresholdSeconds);
+  // Destructure config for clarity
+  const { deadzoneSeconds, skipThresholdSeconds, pacingRate } = syncConfig;
+  // We keep a ref to threshold just for logging or instant access in callbacks without dependency
+  const skipThresholdRef = useRef<number>(skipThresholdSeconds);
   const deltaLogsRef = useRef<[number, number, number][]>([]);
 
   // Update the threshold ref whenever syncConfig changes
   useEffect(() => {
-    //console.log(`[SyncPlayback] Updating deltaThreshold ref to ${syncConfig.deltaThresholdSeconds}s (${syncConfig.deltaThresholdSeconds * 1000}ms)`);
-    deltaThresholdRef.current = syncConfig.deltaThresholdSeconds;
-  }, [syncConfig.deltaThresholdSeconds]);
+    skipThresholdRef.current = syncConfig.skipThresholdSeconds;
+  }, [syncConfig.skipThresholdSeconds]);
+
+  // Reset playback rate when role changes or decoupling happens
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && (role === 'leader' || isDecoupledPlayback)) {
+      video.playbackRate = 1.0;
+    }
+  }, [role, isDecoupledPlayback, videoRef]);
 
   const handleSyncUpdate = useCallback(
     (message: SyncUpdateMessage) => {
@@ -65,25 +75,63 @@ export function useSyncPlayback({
       const leaderTime = message.timestamp;
       const currentTime = video.currentTime;
       const delta = currentTime - leaderTime; // Signed: positive if ahead, negative if behind
+      const absDelta = Math.abs(delta);
 
       syncDeltaRef.current = delta;
       setSyncDelta(delta);
       lastSyncTimeRef.current = Date.now();
-      const isForceSeek = Math.abs(delta) > deltaThresholdRef.current;
-      deltaLogsRef.current.push([Date.now(), delta, isForceSeek ? 1 : 0]);
 
-      console.log(`[SyncPlayback] Follower sync update: delta=${delta.toFixed(3)}s, threshold=${deltaThresholdRef.current.toFixed(3)}s, needsSync=${isForceSeek}`);
+      // --- 3-ZONE SYNC STRATEGY ---
+
+      // Zone 3: SKIP (Hard Seek)
+      const isSkip = absDelta > skipThresholdRef.current;
+
+      // Zone 2: PACE (Variable Speed)
+      const isPace = !isSkip && absDelta > deadzoneSeconds;
+
+      // Zone 1: STAY (Deadzone)
+      // Implicitly handled if !isSkip && !isPace
+
+      deltaLogsRef.current.push([Date.now(), delta, isSkip ? 1 : 0]);
 
       if (onSyncRequired) {
         onSyncRequired(leaderTime, message.groupId);
       }
 
-      if (isForceSeek) {
-        // console.log(
-        //   `[SyncPlayback] Follower: OUT OF SYNC (Δ ${delta.toFixed(2)}s, threshold ${deltaThresholdRef.current.toFixed(2)}s) - seeking to ${leaderTime.toFixed(2)}s`
-        // );
-
+      // Logic for SKIP
+      if (isSkip) {
+        console.log(
+          `[SyncPlayback] Zone 3 (SKIP): Δ ${delta.toFixed(3)}s > ${skipThresholdRef.current.toFixed(3)}s. Seeking to ${leaderTime.toFixed(3)}s`
+        );
         video.currentTime = leaderTime;
+        // Reset rate immediately after seeking so we don't drift again
+        video.playbackRate = 1.0;
+      }
+      else if (isPace) {
+        // Only adjust pace if we are actually playing
+        if (!video.paused) {
+          if (delta > 0) {
+            // We are AHEAD -> Slow down
+            const targetRate = Math.max(0.1, 1.0 - pacingRate); // Prevent negative rate
+            if (Math.abs(video.playbackRate - targetRate) > 0.01) {
+              console.log(`[SyncPlayback] Zone 2 (PACE): Ahead by ${delta.toFixed(3)}s. Slowing to ${targetRate.toFixed(2)}x`);
+              video.playbackRate = targetRate;
+            }
+          } else {
+            // We are BEHIND -> Speed up
+            const targetRate = 1.0 + pacingRate;
+            if (Math.abs(video.playbackRate - targetRate) > 0.01) {
+              console.log(`[SyncPlayback] Zone 2 (PACE): Behind by ${delta.toFixed(3)}s. Speeding to ${targetRate.toFixed(2)}x`);
+              video.playbackRate = targetRate;
+            }
+          }
+        }
+      }
+      else {
+        if (video.playbackRate !== 1.0) {
+          console.log(`[SyncPlayback] Zone 1 (STAY): Δ ${delta.toFixed(3)}s within deadzone. Resetting to 1.0x`);
+          video.playbackRate = 1.0;
+        }
       }
 
       if (message.isPlaying && video.paused) {
@@ -94,9 +142,10 @@ export function useSyncPlayback({
       } else if (!message.isPlaying && !video.paused) {
         //console.log('[SyncPlayback] Follower: Pausing playback');
         video.pause();
+        video.playbackRate = 1.0; // Reset rate on pause
       }
     },
-    [videoRef, onSyncRequired, isDecoupledPlayback]
+    [videoRef, onSyncRequired, isDecoupledPlayback, deadzoneSeconds, pacingRate]
   );
 
   const handlePlaybackControl = useCallback(

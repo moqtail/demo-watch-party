@@ -5,7 +5,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -50,7 +50,12 @@ import './App.css'
 const MSE_MIME = 'video/mp4; codecs="avc1.64001F, mp4a.40.2"'
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
-  deltaThresholdSeconds: window.appSettings.deltaThresholdSeconds,
+  // Threshold 1 (Stay -> Pace): Default 50ms
+  deadzoneSeconds: 0.05,
+  // Threshold 2 (Pace -> Skip): Default from settings
+  skipThresholdSeconds: window.appSettings.defaultMaxAllowedDriftMs / 1000,
+  // Pacing Rate: Default 20%
+  pacingRate: 0.2,
   leaderBroadcastIntervalMs: window.appSettings.leaderBroadcastIntervalMs,
   wsUrl: window.appSettings.wsUrl,
   wsReconnectDelayMs: window.appSettings.wsReconnectDelayMs,
@@ -59,10 +64,7 @@ const DEFAULT_SYNC_CONFIG: SyncConfig = {
 function App() {
   const [settings] = useState<AppSettings>(window.appSettings)
 
-  const [syncConfig, setSyncConfig] = useState<SyncConfig>({
-    ...DEFAULT_SYNC_CONFIG,
-    deltaThresholdSeconds: window.appSettings.defaultMaxAllowedDriftMs / 1000,
-  })
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(DEFAULT_SYNC_CONFIG)
 
   const [requestState, setRequestState] = useState<RequestState>({
     isLoading: false,
@@ -159,7 +161,7 @@ function App() {
   const audioPublisherRef = useRef<{ stop: () => Promise<void> } | null>(null)
   const videoTrackNameRef = useRef<string | null>(null)
   const audioTrackNameRef = useRef<string | null>(null)
-  
+
   // Track which remote participants are muted locally
   const [mutedParticipants, setMutedParticipants] = useState<Set<string>>(new Set())
 
@@ -1081,19 +1083,19 @@ function App() {
         // Only subscribe if not already subscribed
         if (!subscriptionCleanupsRef.current[update.userId]) {
           setTimeout(async () => {
-          const canvas = remoteCanvasRefs.current[update.userId];
+            const canvas = remoteCanvasRefs.current[update.userId];
 
-          // Pass the track name from the update message!
-          if (canvas && trackName) {
-            await handleRemoteSubscription(update.userId, trackName, canvas);
-          }
-        }, 50);
+            // Pass the track name from the update message!
+            if (canvas && trackName) {
+              await handleRemoteSubscription(update.userId, trackName, canvas);
+            }
+          }, 50);
         }
       } else if (!update.isCameraOn) {
         // Only cleanup when camera is explicitly OFF
         // ALWAYS clear the Set first, even if cleanup doesn't exist yet
         subscriptionsRef.current.delete(update.userId);
-        
+
         const cleanup = subscriptionCleanupsRef.current[update.userId];
         if (cleanup) {
           console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
@@ -1104,21 +1106,21 @@ function App() {
 
       // 3. Handle Audio Subscription Logic
       const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
-      
+
       if (update.isMicOn && isRemoteUser && audioTrackName) {
         // Check if we already have an audio subscription
         if (!audioSubscriptionCleanupsRef.current[update.userId]) {
           console.log(`[App] Mic ON for ${update.userId} - Subscribing to audio datagrams: ${audioTrackName}`);
-        
-        setTimeout(async () => {
-          try {
-            const cleanup = await subscribeToAudioDatagrams(audioTrackName);
-            audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
-            console.log(`[App] Audio subscription established for ${update.userId}`);
-          } catch (error) {
-            console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, error);
-          }
-        }, 50);
+
+          setTimeout(async () => {
+            try {
+              const cleanup = await subscribeToAudioDatagrams(audioTrackName);
+              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
+              console.log(`[App] Audio subscription established for ${update.userId}`);
+            } catch (error) {
+              console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, error);
+            }
+          }, 50);
         }
       } else if (!update.isMicOn && isRemoteUser) {
         // Clean up audio subscription when mic turns off
@@ -1621,7 +1623,7 @@ function App() {
       ) : (
         <div className="room-page-container">
           {/* Header Bar - Shows on hover */}
-          <div 
+          <div
             className={`room-header-bar ${isHeaderHovered ? 'header-visible' : 'header-hidden'}`}
             onMouseEnter={() => setIsHeaderHovered(true)}
             onMouseLeave={() => setIsHeaderHovered(false)}
@@ -1635,13 +1637,25 @@ function App() {
                   totalUsers={roomState?.totalUsers || 0}
                   syncDelta={userRole === 'follower' ? syncDelta : undefined}
                   isConnected={isConnected}
-                  deltaThreshold={userRole === 'follower' ? syncConfig.deltaThresholdSeconds : undefined}
-                  onDeltaThresholdChange={(newMs) => {
-                    setSyncConfig(prev => ({
-                      ...prev,
-                      deltaThresholdSeconds: newMs / 1000,
-                    }));
-                  }}
+
+                  // NEW: SKIP THRESHOLD (Zone 3)
+                  skipThreshold={userRole === 'follower' ? syncConfig.skipThresholdSeconds : undefined}
+                  onSkipThresholdChange={(newVal) => setSyncConfig(p => ({
+                    ...p, skipThresholdSeconds: newVal
+                  }))}
+
+                  // NEW: DEADZONE (Zone 1)
+                  deadzone={userRole === 'follower' ? syncConfig.deadzoneSeconds : undefined}
+                  onDeadzoneChange={(newVal) => setSyncConfig(p => ({
+                    ...p, deadzoneSeconds: newVal
+                  }))}
+
+                  // NEW: PACING (Zone 2)
+                  pacingRate={userRole === 'follower' ? syncConfig.pacingRate : undefined}
+                  onPacingRateChange={(newVal) => setSyncConfig(p => ({
+                    ...p, pacingRate: newVal
+                  }))}
+
                   minDriftMs={settings.syncMinAllowedDriftMs}
                   maxDriftMs={settings.syncMaxAllowedDriftMs}
                 />
@@ -1685,7 +1699,7 @@ function App() {
 
           {/* Header Indicator - only icon is hoverable */}
           {!isHeaderHovered && (
-            <div 
+            <div
               className="header-indicator"
               onMouseEnter={() => setIsHeaderHovered(true)}
             >
@@ -1699,8 +1713,8 @@ function App() {
             <div className="camera-boxes-row">
               {/* Self (You) - First */}
               {participants.filter(p => p.isLocal).map((localUser, index) => (
-                <div 
-                  key={localUser.id} 
+                <div
+                  key={localUser.id}
                   className="camera-box camera-box-self"
                 >
                   <div className={`camera-video-area ${isCameraOn ? '' : ''}`}>
@@ -1871,14 +1885,14 @@ function App() {
             {/* Chat Panel - Right Side */}
             {isChatOpen && (
               <div className="chat-panel">
-                <button 
+                <button
                   className="chat-close-btn"
                   onClick={() => setIsChatOpen(false)}
                   title="Close chat"
                 >
                   ✕
                 </button>
-                <Chat 
+                <Chat
                   messages={chatHistory}
                   onSendMessage={handleSendMessage}
                   currentUserName={roomState?.users.find(u => u.id === roomState.userId)?.name}
@@ -1896,11 +1910,11 @@ function App() {
             >
               {isMicOn ? (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
+                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z" />
                 </svg>
               ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/>
+                  <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z" />
                 </svg>
               )}
             </button>
@@ -1911,11 +1925,11 @@ function App() {
             >
               {isCameraOn ? (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z" />
                 </svg>
               ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
+                  <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z" />
                 </svg>
               )}
             </button>
@@ -1925,7 +1939,7 @@ function App() {
               title="Leave"
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/>
+                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z" />
               </svg>
             </button>
             {/* Chat Toggle - on the right */}
@@ -1935,7 +1949,7 @@ function App() {
               title={isChatOpen ? "Close chat" : "Open chat"}
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/>
+                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z" />
               </svg>
             </button>
           </div>
