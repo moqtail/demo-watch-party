@@ -297,7 +297,7 @@ export async function startVideoPublisher(
 }
 
 /**
- * Start publishing microphone audio to the MOQT relay
+ * Start publishing microphone audio to the MOQT relay using datagrams
  */
 export async function startAudioPublisher(
   moqClient: MOQtailClient,
@@ -306,38 +306,25 @@ export async function startAudioPublisher(
 ): Promise<{ stop: () => Promise<void> }> {
   const fullTrackName = createFullTrackName(trackPath);
 
-  let audioStreamController: ReadableStreamDefaultController<MoqtObject> | null = null;
-  let audioGroupId = 0;
   let audioObjectId = 0n;
   let encoderActive = true;
   let audioEncoder: AudioEncoder | null = null;
   let audioContext: AudioContext | null = null;
 
-  // Increment group every 2 seconds
-  const groupInterval = setInterval(() => {
-    audioGroupId++;
-    audioObjectId = 0n;
-  }, 2000);
+  // Enable datagrams for audio transport
+  await moqClient.startDatagrams();
+  console.log('[WebcamPublisher] Datagram support enabled for audio');
 
-  // Create ReadableStream for audio
-  const audioStream = new ReadableStream<MoqtObject>({
-    start(controller) {
-      audioStreamController = controller;
-    },
-    cancel() {
-      audioStreamController = null;
-    },
-  });
+  // Generate a track alias for datagram-based audio
+  const audioTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 2000);
 
-  // Register track with relay
-  const audioContentSource = new LiveTrackSource(audioStream);
-
+  // Register track with relay for datagram publishing
   moqClient.addOrUpdateTrack({
     fullTrackName,
-    forwardingPreference: ObjectForwardingPreference.Subgroup,
-    trackSource: { live: audioContentSource },
+    forwardingPreference: ObjectForwardingPreference.Datagram,
+    trackSource: { live: new LiveTrackSource(new ReadableStream({ start() {} })) },
     publisherPriority: 128,
-    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 2000),
+    trackAlias: audioTrackAlias,
   });
 
   // Publish the namespace so relay knows we're publishing
@@ -346,39 +333,54 @@ export async function startAudioPublisher(
     if (publishResult instanceof PublishNamespaceError) {
       console.warn('[WebcamPublisher] PublishNamespace error:', publishResult);
     } else {
-      console.log('[WebcamPublisher] Audio namespace published successfully');
+      console.log('[WebcamPublisher] Audio namespace published successfully (datagrams)');
     }
   } catch (error) {
     console.warn('[WebcamPublisher] Audio publishNamespace failed (may already be published):', error);
   }
 
-  console.log('[WebcamPublisher] Registered audio track:', trackPath);
+  console.log('[WebcamPublisher] Registered audio track for datagrams:', trackPath, 'alias:', audioTrackAlias);
 
   // Create AudioEncoder
   const config = window.appSettings.audioEncoderConfig;
+  let datagramCount = 0;
 
   audioEncoder = new AudioEncoder({
     output: (chunk) => {
-      if (!encoderActive || !audioStreamController) return;
+      if (!encoderActive) return;
 
       const payload = new Uint8Array(chunk.byteLength);
       chunk.copyTo(payload);
 
-      const captureTime = BigInt(Date.now());
+      datagramCount++;
+      // Log first 10 datagrams with byte details
+      if (datagramCount <= 10) {
+        const firstBytes = Array.from(payload.slice(0, 16)).map(b => b.toString(16).padStart(2, '0')).join(' ');
+        console.log(`[WebcamPublisher] SEND Audio #${datagramCount}, size=${payload.byteLength}, bytes: ${firstBytes}`);
+      } else if (datagramCount % 100 === 0) {
+        console.log(`[WebcamPublisher] Audio datagram #${datagramCount}, payload size: ${payload.byteLength}`);
+      }
 
       try {
         const moqt = MoqtObject.newWithPayload(
           fullTrackName,
-          new Location(BigInt(audioGroupId), audioObjectId++),
+          new Location(0n, audioObjectId++),
           128,
-          ObjectForwardingPreference.Subgroup,
-          captureTime,
+          ObjectForwardingPreference.Datagram,
+          0n,
           null,
           payload,
         );
-        audioStreamController.enqueue(moqt);
+
+        moqClient.sendDatagram(audioTrackAlias, moqt).then(() => {
+          if (datagramCount % 50 === 1) {
+            console.log(`[WebcamPublisher] Datagram #${datagramCount} sent successfully`);
+          }
+        }).catch((err: unknown) => {
+          console.error('[WebcamPublisher] sendDatagram failed:', err);
+        });
       } catch (e) {
-        console.error('[WebcamPublisher] Error enqueueing audio:', e);
+        console.error('[WebcamPublisher] Error creating audio datagram:', e);
       }
     },
     error: (error) => {
@@ -387,14 +389,14 @@ export async function startAudioPublisher(
   });
 
   audioEncoder.configure(config);
-  console.log('[WebcamPublisher] AudioEncoder configured:', config);
+  console.log('[WebcamPublisher] AudioEncoder configured for datagrams:', config);
 
   // Setup Web Audio API to capture audio
   audioContext = new AudioContext({ sampleRate: 48000 });
   const source = audioContext.createMediaStreamSource(stream);
 
-  // Create a script processor to capture audio data
-  const BUFFER_SIZE = 960; // 20ms at 48kHz
+  // Buffer size must be a power of 2
+  const BUFFER_SIZE = 1024;
   const scriptNode = audioContext.createScriptProcessor(BUFFER_SIZE, 1, 1);
 
   scriptNode.onaudioprocess = (event) => {
@@ -422,14 +424,13 @@ export async function startAudioPublisher(
   source.connect(scriptNode);
   scriptNode.connect(audioContext.destination);
 
-  console.log('[WebcamPublisher] Audio publishing started:', trackPath);
+  console.log('[WebcamPublisher] Audio publishing started (datagrams):', trackPath);
 
   // Return stop function
   return {
     stop: async () => {
       console.log('[WebcamPublisher] Stopping audio publisher...');
       encoderActive = false;
-      clearInterval(groupInterval);
 
       if (audioEncoder) {
         try {
@@ -448,15 +449,6 @@ export async function startAudioPublisher(
           // Ignore close errors
         }
         audioContext = null;
-      }
-
-      if (audioStreamController) {
-        try {
-          audioStreamController.close();
-        } catch (e) {
-          // Ignore close errors
-        }
-        audioStreamController = null;
       }
 
       console.log('[WebcamPublisher] Audio publisher stopped');

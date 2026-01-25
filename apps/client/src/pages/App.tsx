@@ -24,12 +24,15 @@ import {
   fetchRangeStreamingWithMOQ,
   subscribeToPeer,
   subscribeToChat,
+  subscribeToAudioDatagrams,
   unsubscribeAll,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
 import { RoomControls } from '../components/RoomControls'
 import { SyncStatusIndicator } from '../components/SyncStatusIndicator'
+import Chat from '../components/Chat'
+import InfoCard from '../components/InfoCard'
 import {
   generateTrackName,
   startVideoPublisher,
@@ -78,18 +81,24 @@ function App() {
   // Track cleanup functions (to stop decoders when users leave/turn off cam)
   const subscriptionCleanupsRef = useRef<Record<string, () => void>>({});
 
+  // Track audio subscription cleanup functions
+  const audioSubscriptionCleanupsRef = useRef<Record<string, () => void>>({});
+
   // Initialize the canvas map (you were using this but didn't define it)
   const remoteCanvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({});
 
   const publisherSessionInitialized = useRef(false);
 
   // State for chat
-  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(true);
   const [chatMessage, setChatMessage] = useState('');
   const [chatHistory, setChatHistory] = useState<{ sender: string, text: string, time: string }[]>([]);
 
   // Ref to track active chat subscriptions so we don't duplicate them
   const chatSubscriptionsRef = useRef<Set<string>>(new Set());
+
+  // State for header hover
+  const [isHeaderHovered, setIsHeaderHovered] = useState(false);
 
   // Routing state
   const [currentPage, setCurrentPage] = useState<'lobby' | 'room'>('lobby')
@@ -150,6 +159,22 @@ function App() {
   const audioPublisherRef = useRef<{ stop: () => Promise<void> } | null>(null)
   const videoTrackNameRef = useRef<string | null>(null)
   const audioTrackNameRef = useRef<string | null>(null)
+  
+  // Track which remote participants are muted locally
+  const [mutedParticipants, setMutedParticipants] = useState<Set<string>>(new Set())
+
+  // Toggle local mute for a remote participant
+  const toggleMuteParticipant = useCallback((participantId: string) => {
+    setMutedParticipants(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(participantId)) {
+        newSet.delete(participantId)
+      } else {
+        newSet.add(participantId)
+      }
+      return newSet
+    })
+  }, [])
 
   // ============ UTILITY FUNCTIONS ============
 
@@ -916,7 +941,8 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.log('[App] Camera stopped')
-        setTimeout(() => sendMediaStateUpdate(false, undefined), 100)
+        const currentMicState = isMicOn;
+        setTimeout(() => sendMediaStateUpdate(false, currentMicState), 100)
       } else {
         // Start camera - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
@@ -939,7 +965,8 @@ function App() {
         videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
 
         setIsCameraOn(true)
-        setTimeout(() => sendMediaStateUpdate(true, undefined), 100)
+        const currentMicState = isMicOn;
+        setTimeout(() => sendMediaStateUpdate(true, currentMicState), 100)
         console.log('[App] Camera started, publishing to:', trackPath)
       }
 
@@ -969,6 +996,9 @@ function App() {
         audioTrackNameRef.current = null
         setIsMicOn(false)
         console.log('[App] Microphone stopped')
+        // Send update with explicit states - pass current camera state to avoid stale closure
+        const currentCameraState = isCameraOn;
+        setTimeout(() => sendMediaStateUpdate(currentCameraState, false), 100)
       } else {
         // Start mic - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
@@ -992,10 +1022,10 @@ function App() {
 
         setIsMicOn(true)
         console.log('[App] Microphone started, publishing to:', trackPath)
+        // Send update with explicit states - pass current camera state to avoid stale closure
+        const currentCameraState = isCameraOn;
+        setTimeout(() => sendMediaStateUpdate(currentCameraState, true), 100)
       }
-
-      // Send media state update after state change
-      setTimeout(() => sendMediaStateUpdate(), 100)
     } catch (error) {
       console.error('[App] Error toggling microphone:', error)
     }
@@ -1041,15 +1071,16 @@ function App() {
         )
       );
 
-      const trackName = update.videoTrackName || `moqtail/${roomState?.roomId}/${update.userId}/video`;
+      const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
 
       const isRemoteUser = update.userId !== roomState?.userId;
-      // 2. Handle Subscription Logic
-      if (update.isCameraOn && isRemoteUser && trackName) {
-
-        if (subscriptionCleanupsRef.current[update.userId]) return;
-
-        setTimeout(async () => {
+      // 2. Handle Video Subscription Logic (only for remote users)
+      if (!isRemoteUser) {
+        // Skip subscription logic for our own updates
+      } else if (update.isCameraOn && trackName) {
+        // Only subscribe if not already subscribed
+        if (!subscriptionCleanupsRef.current[update.userId]) {
+          setTimeout(async () => {
           const canvas = remoteCanvasRefs.current[update.userId];
 
           // Pass the track name from the update message!
@@ -1057,16 +1088,60 @@ function App() {
             await handleRemoteSubscription(update.userId, trackName, canvas);
           }
         }, 50);
-      } else {
+        }
+      } else if (!update.isCameraOn) {
+        // Only cleanup when camera is explicitly OFF
+        // ALWAYS clear the Set first, even if cleanup doesn't exist yet
+        subscriptionsRef.current.delete(update.userId);
+        
         const cleanup = subscriptionCleanupsRef.current[update.userId];
         if (cleanup) {
           console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
           cleanup(); // <--- Kill the subscription
           delete subscriptionCleanupsRef.current[update.userId]; // <--- Clear the ref so we can sub again later
-          // 2. CRITICAL FIX: Clear the ID from the Set so we can subscribe again later!
-          subscriptionsRef.current.delete(update.userId);
         }
       }
+
+      // 3. Handle Audio Subscription Logic
+      const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
+      
+      if (update.isMicOn && isRemoteUser && audioTrackName) {
+        // Check if we already have an audio subscription
+        if (!audioSubscriptionCleanupsRef.current[update.userId]) {
+          console.log(`[App] Mic ON for ${update.userId} - Subscribing to audio datagrams: ${audioTrackName}`);
+        
+        setTimeout(async () => {
+          try {
+            const cleanup = await subscribeToAudioDatagrams(audioTrackName);
+            audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
+            console.log(`[App] Audio subscription established for ${update.userId}`);
+          } catch (error) {
+            console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, error);
+          }
+        }, 50);
+        }
+      } else if (!update.isMicOn && isRemoteUser) {
+        // Clean up audio subscription when mic turns off
+        const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
+        if (audioCleanup) {
+          console.log(`[App] Mic OFF for ${update.userId} - Unsubscribing from audio...`);
+          audioCleanup();
+          delete audioSubscriptionCleanupsRef.current[update.userId];
+        }
+      }
+
+      // 4. Keep roomState in sync
+      setRoomState(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          users: prev.users.map(u =>
+            u.id === update.userId
+              ? { ...u, isCameraOn: update.isCameraOn, isMicOn: update.isMicOn }
+              : u
+          ),
+        };
+      });
     });
 
     return () => {
@@ -1313,21 +1388,19 @@ function App() {
     }
   };
 
-  const handleSendMessage = useCallback(() => {
-    if (!chatMessage.trim() || !roomState) return;
+  const handleSendMessage = useCallback((messageText: string) => {
+    if (!messageText.trim() || !roomState) return;
 
     // 1. Send via MOQT
-    sendChatMessage(roomState.roomId, roomState.userId, chatMessage);
+    sendChatMessage(roomState.roomId, roomState.userId, messageText);
 
     // 2. Add to local UI immediately
     setChatHistory(prev => [...prev, {
       sender: 'You',
-      text: chatMessage,
+      text: messageText,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     }]);
-
-    setChatMessage('');
-  }, [chatMessage, roomState]);
+  }, [roomState]);
 
   // ============ VIDEO EVENT HANDLERS ============
 
@@ -1546,27 +1619,20 @@ function App() {
           </div>
         </div>
       ) : (
-        <>
-          {/* Sync Status Display with integrated controls */}
-          {roomState && !isIndependentMode && (
-            <div style={{
-              marginBottom: '20px',
-              padding: '15px',
-              backgroundColor: '#f8f9fa',
-              borderRadius: '8px',
-              border: '1px solid #dee2e6',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '10px'
-            }}>
-              <div style={{ flex: '1', minWidth: '200px' }}>
+        <div className="room-page-container">
+          {/* Header Bar - Shows on hover */}
+          <div 
+            className={`room-header-bar ${isHeaderHovered ? 'header-visible' : 'header-hidden'}`}
+            onMouseEnter={() => setIsHeaderHovered(true)}
+            onMouseLeave={() => setIsHeaderHovered(false)}
+          >
+            <div className="header-content">
+              <div className="header-left">
                 <SyncStatusIndicator
                   role={userRole!}
-                  roomId={roomState.roomId}
-                  leaderName={roomState.leaderName}
-                  totalUsers={roomState.totalUsers}
+                  roomId={roomState?.roomId || ''}
+                  leaderName={roomState?.leaderName || null}
+                  totalUsers={roomState?.totalUsers || 0}
                   syncDelta={userRole === 'follower' ? syncDelta : undefined}
                   isConnected={isConnected}
                   deltaThreshold={userRole === 'follower' ? syncConfig.deltaThresholdSeconds : undefined}
@@ -1580,405 +1646,300 @@ function App() {
                   maxDriftMs={settings.syncMaxAllowedDriftMs}
                 />
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {userRole === 'follower' && (
+              <div className="header-right">
+                {userRole === 'follower' && !isIndependentMode && (
                   <>
                     <button
                       type="button"
                       onClick={handleToggleIndependentMode}
-                      className="mp4-requester-button"
-                      style={{
-                        backgroundColor: '#577B9F',
-                        margin: 0
-                      }}
+                      className="header-btn"
                     >
                       Standalone Playback
                     </button>
                     <button
                       type="button"
                       onClick={downloadDeltaLogs}
-                      className="mp4-requester-button"
-                      style={{
-                        backgroundColor: '#17a2b8',
-                        margin: 0
-                      }}
+                      className="header-btn"
                     >
                       Download Logs
                     </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  onClick={handleLeaveRoom}
-                  className="mp4-requester-button"
-                  style={{ backgroundColor: '#dc3545', margin: 0 }}
-                >
-                  Leave Room
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Independent mode controls */}
-          {isIndependentMode && (
-            <div style={{
-              marginTop: '10px',
-              marginBottom: '20px',
-              padding: '15px',
-              backgroundColor: '#fff3cd',
-              borderRadius: '8px',
-              border: '1px solid #ffc107',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '10px'
-            }}>
-              <div style={{ flex: '1', minWidth: '200px', color: '#856404' }}>
-                <strong>Standalone Playback Mode</strong>
-                <p style={{ margin: '5px 0 0 0', fontSize: '0.9em', color: '#856404' }}>
-                  You are playing independently from the leader
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  onClick={handleToggleIndependentMode}
-                  className="mp4-requester-button"
-                  style={{
-                    backgroundColor: '#28a745',
-                    margin: 0
-                  }}
-                >
-                  Re-Sync with Leader
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLeaveRoom}
-                  className="mp4-requester-button"
-                  style={{ backgroundColor: '#dc3545', margin: 0 }}
-                >
-                  Leave Room
-                </button>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
-      {requestState.error && (
-        <div className="mp4-requester-error">
-          Error: {requestState.error}
-        </div>
-      )}
-
-      {requestState.isLoading && (
-        <div style={{ marginTop: '20px', textAlign: 'center' }}>
-          Loading video...
-        </div>
-      )}
-
-      {videoUrl && (
-        <div className="mp4-requester-video-container">
-          <video
-            ref={videoRef}
-            controls={userRole === 'leader' || (userRole === 'follower' && isIndependentMode)}
-            className="mp4-requester-video"
-            src={videoUrl}
-            onContextMenu={(e) => e.preventDefault()}
-          />
-
-          {/* Custom volume control for synced followers */}
-          {userRole === 'follower' && !isIndependentMode && (
-            <div
-              onMouseEnter={() => setShowVolumeControl(true)}
-              onMouseLeave={() => setShowVolumeControl(false)}
-              style={{
-                position: 'absolute',
-                bottom: '10px',
-                right: '10px',
-                padding: '8px 12px',
-                borderRadius: '4px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                zIndex: 10,
-                transition: 'width 0.2s ease',
-              }}
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="white"
-                style={{ cursor: 'pointer', minWidth: '20px' }}
-              >
-                {volume === 0 ? (
-                  // Muted icon
-                  <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
-                ) : (
-                  // High volume icon
-                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z" />
+                {isIndependentMode && (
+                  <button
+                    type="button"
+                    onClick={handleToggleIndependentMode}
+                    className="header-btn"
+                  >
+                    Re-Sync with Leader
+                  </button>
                 )}
-              </svg>
-              {showVolumeControl && (
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={volume}
-                  onChange={(e) => {
-                    const newVolume = parseInt(e.target.value)
-                    setVolume(newVolume)
-                    const video = videoRef.current
-                    if (video) {
-                      video.volume = newVolume / 100
-                    }
-                  }}
-                  style={{
-                    width: '80px',
-                    cursor: 'pointer',
-                  }}
-                />
-              )}
+              </div>
             </div>
-          )}
-
-          {/* Playback Info Toggle Icon */}
-          <div
-            onClick={() => setShowPlaybackInfo(!showPlaybackInfo)}
-            title="Playback Details"
-            style={{
-              position: 'absolute',
-              top: '10px',
-              left: '10px',
-              width: '32px',
-              height: '32px',
-              backgroundColor: showPlaybackInfo ? '#577B9F' : 'rgba(0, 0, 0, 0.6)',
-              color: 'white',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              fontSize: '18px',
-              fontWeight: 'bold',
-              fontFamily: 'serif',
-              transition: 'all 0.2s ease',
-              border: '2px solid rgba(255, 255, 255, 0.3)',
-              zIndex: 10
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = showPlaybackInfo ? '#577B9F' : 'rgba(0, 0, 0, 0.8)'
-              e.currentTarget.style.transform = 'scale(1.1)'
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = showPlaybackInfo ? '#577B9F' : 'rgba(0, 0, 0, 0.6)'
-              e.currentTarget.style.transform = 'scale(1)'
-            }}
-          >
-            i
+            {isIndependentMode && (
+              <div className="independent-mode-banner">
+                <strong>Standalone Playback Mode</strong> - You are playing independently from the leader
+              </div>
+            )}
           </div>
 
-          {/* Playback Info Overlay */}
-          {showPlaybackInfo && (() => {
-            const minutes = Math.floor(currentTime / 60)
-            const seconds = Math.floor(currentTime % 60)
-            const formattedTime = `${minutes}:${seconds.toString().padStart(2, '0')}`
+          {/* Header Indicator - only icon is hoverable */}
+          {!isHeaderHovered && (
+            <div 
+              className="header-indicator"
+              onMouseEnter={() => setIsHeaderHovered(true)}
+            >
+              <span className="header-indicator-icon">▼</span>
+              <span className="header-indicator-text">Room Info</span>
+            </div>
+          )}
 
-            return (
-              <div style={{
-                position: 'absolute',
-                top: '50px',
-                left: '10px',
-                padding: '12px 16px',
-                backgroundColor: 'rgba(0, 0, 0, 0.75)',
-                color: 'white',
-                borderRadius: '6px',
-                fontFamily: 'monospace',
-                fontSize: '0.85em',
-                pointerEvents: 'none',
-                maxWidth: '300px',
-                backdropFilter: 'blur(4px)'
-              }}>
-                <div style={{ fontWeight: 'bold', marginBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.3)', paddingBottom: '4px' }}>
-                  Playback Statistics
-                </div>
-                <div style={{ display: 'grid', gap: '4px' }}>
-                  <div>Time: {formattedTime} ({currentTime.toFixed(3)}s)</div>
-                  <div>Current MOQ Group: {currentGroup}</div>
-                  <div>Current MOQ Object: {currentObject}</div>
-                  <div>Total Buffered Groups: {bufferedRangesRef.current.size} groups</div>
-                </div>
-              </div>
-            )
-          })()}
-        </div>
-      )}
-
-      {/* Participant Video Grid - Watch Party */}
-      {videoUrl && (
-        <div className="participant-grid">
-          <h3 className="participant-grid-title">Partiers</h3>
-          <div className="participant-videos">
-            {/* Remote Participants */}
-            {participants.filter(p => !p.isLocal).map(participant => (
-              <div key={participant.id} className="participant-card">
-                <div className="participant-video-placeholder">
-                  {participant.isCameraOn ? (
-                    <>
-                      <canvas
-                        ref={(el) => {
-                          // Store the canvas reference in our map
-                          remoteCanvasRefs.current[participant.id] = el
-                        }}
-                        className="participant-video-feed"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      <span className="participant-live-indicator">● LIVE</span>
-                    </>
-                  ) : (
-                    <>
-                      <div className="participant-avatar">👤</div>
-                      <span className="participant-status">Camera Off</span>
-                    </>
-                  )}
-                </div>
-                <div className="participant-info">
-                  <span className="participant-name">{participant.name}</span>
-                  <span className={`participant-badge ${participant.isMicOn ? '' : 'participant-badge-muted'}`}>
-                    {participant.isMicOn ? 'Watching' : 'Muted'}
-                  </span>
-                </div>
-                <div className="participant-controls">
-                  <button
-                    className="participant-control-btn"
-                    title={participant.isMicOn ? "Mute for me" : "Unmute for me"}
-                  >
-                    {participant.isMicOn ? '🔊' : '🔇'}
-                  </button>
-                </div>
-              </div>
-            ))}
-
-            {/* Self (You) - Always shown last */}
-            {participants.filter(p => p.isLocal).map(localUser => (
-              <div key={localUser.id} className="participant-card participant-card-self">
-                <div className={`participant-video-placeholder ${isCameraOn ? 'participant-video-live' : ''}`}>
-                  {isCameraOn ? (
-                    <>
+          {/* Camera Boxes Row - Top */}
+          {videoUrl && (
+            <div className="camera-boxes-row">
+              {/* Self (You) - First */}
+              {participants.filter(p => p.isLocal).map((localUser, index) => (
+                <div 
+                  key={localUser.id} 
+                  className="camera-box camera-box-self"
+                >
+                  <div className={`camera-video-area ${isCameraOn ? '' : ''}`}>
+                    {isCameraOn ? (
                       <video
                         ref={localVideoRef}
-                        className="participant-video-feed"
+                        className="camera-feed"
                         autoPlay
                         muted
                         playsInline
                         poster=""
                       />
-                      <span className="participant-live-indicator">● LIVE</span>
-                    </>
-                  ) : (
-                    <>
-                      <div className="participant-avatar">👤</div>
-                      <span className="participant-status">Camera Off</span>
-                    </>
-                  )}
-                </div>
-                <div className="participant-info">
-                  <span className="participant-name">{localUser.name} (You)</span>
-                  <span className="participant-badge participant-badge-you">You</span>
-                </div>
-                <div className="participant-controls participant-controls-self">
-                  <button
-                    className={`participant-control-btn ${isMicOn ? 'active' : ''}`}
-                    title={isMicOn ? "Turn off microphone" : "Turn on microphone"}
-                    onClick={handleToggleMic}
-                  >
-                    {isMicOn ? '🎤' : '🔇'}
-                  </button>
-                  <button
-                    className={`participant-control-btn ${isCameraOn ? 'active' : ''}`}
-                    title={isCameraOn ? "Turn off camera" : "Turn on camera"}
-                    onClick={handleToggleCamera}
-                  >
-                    {isCameraOn ? '📷' : '📷'}
-                  </button>
-                </div>
-              </div>
-            ))}
-
-            {/* Show placeholder cards if less than 4 participants */}
-            {participants.length < 4 && Array.from({ length: 4 - participants.length }).map((_, index) => (
-              <div key={`placeholder-${index}`} className="participant-card participant-card-empty">
-                <div className="participant-video-placeholder">
-                  <div className="participant-avatar" style={{ opacity: 0.3 }}>👤</div>
-                  <span className="participant-status" style={{ opacity: 0.5 }}>Waiting...</span>
-                </div>
-                <div className="participant-info">
-                  <span className="participant-name" style={{ opacity: 0.5 }}>Empty Seat</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {currentPage === 'room' && (
-        <>
-          {/* Chat Toggle Button */}
-          <button
-            className="fixed bottom-4 right-4 z-50 p-3 bg-blue-600 rounded-full text-white shadow-lg"
-            onClick={() => setIsChatOpen(!isChatOpen)}
-          >
-            💬
-          </button>
-
-          {/* Chat Sidebar */}
-          {isChatOpen && (
-            <div className="fixed right-0 top-0 h-full w-80 bg-gray-900 border-l border-gray-700 flex flex-col z-40 shadow-xl">
-              {/* Header */}
-              <div className="p-4 border-b border-gray-700 flex justify-between items-center text-white">
-                <h3 className="font-semibold">Chat</h3>
-                <button onClick={() => setIsChatOpen(false)} className="text-gray-400 hover:text-white">✕</button>
-              </div>
-
-              {/* Messages */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {chatHistory.map((msg, i) => (
-                  <div key={i} className={`flex flex-col ${msg.sender === 'You' ? 'items-end' : 'items-start'}`}>
-                    <div className="flex items-center space-x-2 mb-1">
-                      <span className="text-xs font-bold text-gray-400">{msg.sender}</span>
-                      <span className="text-xs text-gray-500">{msg.time}</span>
-                    </div>
-                    <div className={`px-3 py-2 rounded-lg text-sm max-w-[90%] break-words ${msg.sender === 'You' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-200'
-                      }`}>
-                      {msg.text}
+                    ) : (
+                      <div className="camera-off-placeholder">
+                        <div className="camera-avatar">👤</div>
+                      </div>
+                    )}
+                    {/* Name overlay at top */}
+                    <div className="camera-name-top">
+                      <span className="camera-name">{localUser.name} (You)</span>
                     </div>
                   </div>
-                ))}
-              </div>
-
-              {/* Input */}
-              <div className="p-4 border-t border-gray-700">
-                <div className="flex space-x-2">
-                  <input
-                    type="text"
-                    value={chatMessage}
-                    onChange={(e) => setChatMessage(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
-                    placeholder="Type a message..."
-                    className="flex-1 bg-gray-800 text-white border border-gray-600 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
-                  />
-                  <button
-                    onClick={handleSendMessage}
-                    className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg"
-                  >
-                    Send
-                  </button>
                 </div>
-              </div>
+              ))}
+
+              {/* Remote Participants */}
+              {participants.filter(p => !p.isLocal).map((participant, index) => (
+                <div key={participant.id} className="camera-box">
+                  <div className={`camera-video-area ${participant.isCameraOn ? '' : ''}`}>
+                    {participant.isCameraOn ? (
+                      <canvas
+                        ref={(el) => {
+                          remoteCanvasRefs.current[participant.id] = el
+                        }}
+                        className="camera-feed"
+                      />
+                    ) : (
+                      <div className="camera-off-placeholder">
+                        <div className="camera-avatar">👤</div>
+                      </div>
+                    )}
+                    {/* Mute button - top left, shows on hover */}
+                    <button
+                      className={`camera-mute-btn ${mutedParticipants.has(participant.id) ? 'muted' : ''}`}
+                      title={mutedParticipants.has(participant.id) ? "Unmute for me" : "Mute for me"}
+                      onClick={() => toggleMuteParticipant(participant.id)}
+                    >
+                      {mutedParticipants.has(participant.id) ? '🔇' : '🔊'}
+                    </button>
+                    {/* Name overlay at top */}
+                    <div className="camera-name-top">
+                      <span className="camera-name">{participant.name}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
-        </>
+
+          {/* Main Content Area */}
+          <div className="main-content-area">
+            {/* Video Player Section */}
+            <div className={`video-section ${isChatOpen ? 'with-chat' : ''}`}>
+              {requestState.error && (
+                <div className="mp4-requester-error">
+                  Error: {requestState.error}
+                </div>
+              )}
+
+              {requestState.isLoading && (
+                <div className="loading-indicator">
+                  Loading video...
+                </div>
+              )}
+
+              {videoUrl && (
+                <div className="video-player-container">
+                  <video
+                    ref={videoRef}
+                    controls={userRole === 'leader' || (userRole === 'follower' && isIndependentMode)}
+                    className="video-player"
+                    src={videoUrl}
+                    onContextMenu={(e) => e.preventDefault()}
+                  />
+
+                  {/* Custom volume control for synced followers */}
+                  {userRole === 'follower' && !isIndependentMode && (
+                    <div
+                      onMouseEnter={() => setShowVolumeControl(true)}
+                      onMouseLeave={() => setShowVolumeControl(false)}
+                      className="volume-control-wrapper"
+                    >
+                      <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="white"
+                        style={{ cursor: 'pointer', minWidth: '20px' }}
+                      >
+                        {volume === 0 ? (
+                          <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
+                        ) : (
+                          <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z" />
+                        )}
+                      </svg>
+                      {showVolumeControl && (
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={volume}
+                          onChange={(e) => {
+                            const newVolume = parseInt(e.target.value)
+                            setVolume(newVolume)
+                            const video = videoRef.current
+                            if (video) {
+                              video.volume = newVolume / 100
+                            }
+                          }}
+                          className="volume-slider"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {/* Playback Info Toggle Icon */}
+                  <div
+                    onClick={() => setShowPlaybackInfo(!showPlaybackInfo)}
+                    title="Playback Details"
+                    className={`playback-info-toggle ${showPlaybackInfo ? 'active' : ''}`}
+                  >
+                    i
+                  </div>
+
+                  {/* Playback Info Overlay */}
+                  {showPlaybackInfo && (() => {
+                    const minutes = Math.floor(currentTime / 60)
+                    const seconds = Math.floor(currentTime % 60)
+                    const formattedTime = `${minutes}:${seconds.toString().padStart(2, '0')}`
+
+                    return (
+                      <div className="playback-info-overlay">
+                        <div className="playback-info-header">
+                          Playback Statistics
+                        </div>
+                        <div className="playback-info-content">
+                          <div>Time: {formattedTime} ({currentTime.toFixed(3)}s)</div>
+                          <div>Current MOQ Group: {currentGroup}</div>
+                          <div>Current MOQ Object: {currentObject}</div>
+                          <div>Total Buffered Groups: {bufferedRangesRef.current.size} groups</div>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
+                  {/* Info Card */}
+                  <div className="video-info-card">
+                    <InfoCard title="About This Demo">
+                      <p>This is a synchronized watch party demo using MOQ (Media over QUIC) protocol.</p>
+                      <p><strong>Leader:</strong> Controls playback for all viewers</p>
+                      <p><strong>Follower:</strong> Syncs to leader's playback position</p>
+                    </InfoCard>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Chat Panel - Right Side */}
+            {isChatOpen && (
+              <div className="chat-panel">
+                <button 
+                  className="chat-close-btn"
+                  onClick={() => setIsChatOpen(false)}
+                  title="Close chat"
+                >
+                  ✕
+                </button>
+                <Chat 
+                  messages={chatHistory}
+                  onSendMessage={handleSendMessage}
+                  currentUserName={roomState?.users.find(u => u.id === roomState.userId)?.name}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Controls - Floating Circular Buttons */}
+          <div className="bottom-controls">
+            <button
+              className={`control-btn ${isMicOn ? '' : 'off'}`}
+              onClick={handleToggleMic}
+              title={isMicOn ? "Mute" : "Unmute"}
+            >
+              {isMicOn ? (
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
+                </svg>
+              ) : (
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/>
+                </svg>
+              )}
+            </button>
+            <button
+              className={`control-btn ${isCameraOn ? '' : 'off'}`}
+              onClick={handleToggleCamera}
+              title={isCameraOn ? "Stop Video" : "Start Video"}
+            >
+              {isCameraOn ? (
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+                </svg>
+              ) : (
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
+                </svg>
+              )}
+            </button>
+            <button
+              className="control-btn leave-btn"
+              onClick={handleLeaveRoom}
+              title="Leave"
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/>
+              </svg>
+            </button>
+            {/* Chat Toggle - on the right */}
+            <button
+              className={`control-btn chat-btn ${isChatOpen ? 'active' : ''}`}
+              onClick={() => setIsChatOpen(!isChatOpen)}
+              title={isChatOpen ? "Close chat" : "Open chat"}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
       )}
 
     </div>

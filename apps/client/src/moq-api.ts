@@ -526,6 +526,156 @@ export const subscribeToChat = async (
   }
 };
 
+export const subscribeToAudioDatagrams = async (
+  trackNameStr: string
+): Promise<() => void> => {
+  const client = await getMOQClient();
+  let stop = false;
+  let subscriptionRequestId: bigint | undefined;
+
+  // Parse track name: "watchparty/room-1/user-x/audio"
+  const parts = trackNameStr.split('/');
+  const trackName = parts.pop() || '';
+  const namespaceStr = parts.join('/');
+
+  const namespace = Tuple.fromUtf8Path(namespaceStr);
+  const fullTrackName = FullTrackName.tryNew(namespace, trackName);
+
+  console.log('[moq-api] Subscribing to Audio Datagrams:', fullTrackName.toString());
+
+  // Setup AudioContext for playback
+  const audioContext = new AudioContext({ sampleRate: 48000 });
+  let isDecoderConfigured = false;
+
+  const audioDecoder = new AudioDecoder({
+    output: (audioData: AudioData) => {
+      // Convert AudioData to Float32Array and play via AudioContext
+      const numberOfChannels = audioData.numberOfChannels;
+      const numberOfFrames = audioData.numberOfFrames;
+      const sampleRate = audioData.sampleRate;
+
+      // Create an AudioBuffer
+      const audioBuffer = audioContext.createBuffer(
+        numberOfChannels,
+        numberOfFrames,
+        sampleRate
+      );
+
+      // Copy data from AudioData to AudioBuffer
+      for (let channel = 0; channel < numberOfChannels; channel++) {
+        const channelData = new Float32Array(numberOfFrames);
+        audioData.copyTo(channelData, { planeIndex: channel, format: 'f32-planar' });
+        audioBuffer.copyToChannel(channelData, channel);
+      }
+
+      // Play the buffer
+      const source = audioContext.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(audioContext.destination);
+      source.start();
+
+      audioData.close();
+    },
+    error: (e) => console.error('[moq-api] AudioDecoder error:', e),
+  });
+
+  try {
+    // Enable datagram reception
+    await client.startDatagrams();
+    console.log('[moq-api] Datagram reception enabled');
+
+    // Subscribe to the audio track (tells relay we want this track)
+    const res = await client.subscribe({
+      fullTrackName,
+      priority: 1,
+      groupOrder: GroupOrder.Original,
+      filterType: FilterType.NextGroupStart,
+      forward: true,
+    });
+
+    if (res instanceof SubscribeError) {
+      throw new Error(`Audio Subscribe refused: ${res}`);
+    }
+
+    subscriptionRequestId = res.requestId;
+    activeSubscriptionIds.add(subscriptionRequestId);
+
+    // Use parsed datagram stream - relay now sends full MOQT datagrams
+    const datagramReader = client.receivedDatagramObjects.getReader();
+
+    let datagramCount = 0;
+
+    console.log('[moq-api] Audio datagram reader started, waiting for datagrams...');
+
+    (async () => {
+      try {
+        while (!stop) {
+          const { done, value: moqtObject } = await datagramReader.read();
+          if (done) break;
+
+          if (!moqtObject || !moqtObject.payload) continue;
+
+          datagramCount++;
+          
+          // Debug logging with byte details for first 10 datagrams
+          if (datagramCount <= 10) {
+            const firstBytes = Array.from(moqtObject.payload.slice(0, 16)).map(b => b.toString(16).padStart(2, '0')).join(' ');
+            console.log(`[moq-api] RECV Audio #${datagramCount}, track=${moqtObject.fullTrackName?.toString()}, size=${moqtObject.payload.length}, bytes: ${firstBytes}`);
+          } else if (datagramCount % 100 === 0) {
+            console.log(`[moq-api] Audio datagram #${datagramCount}, size=${moqtObject.payload.length}`);
+          }
+
+          // Configure decoder on first packet
+          if (!isDecoderConfigured) {
+            audioDecoder.configure({
+              codec: 'opus',
+              sampleRate: 48000,
+              numberOfChannels: 1,
+            });
+            isDecoderConfigured = true;
+            console.log('[moq-api] AudioDecoder configured for Opus');
+          }
+
+          // Decode the audio payload
+          const chunk = new EncodedAudioChunk({
+            type: 'key', // Opus frames are always keyframes
+            timestamp: datagramCount * 20000, // 20ms per frame
+            data: moqtObject.payload,
+          });
+
+          audioDecoder.decode(chunk);
+        }
+      } catch (err) {
+        if (!stop) {
+          console.error('[moq-api] Error reading audio datagram stream:', err);
+        }
+      } finally {
+        datagramReader.releaseLock();
+        if (audioDecoder.state !== 'closed') audioDecoder.close();
+        if (audioContext.state !== 'closed') audioContext.close();
+      }
+    })();
+
+    // Return cleanup function
+    return () => {
+      stop = true;
+      if (subscriptionRequestId !== undefined) {
+        console.log(`[moq-api] Unsubscribing from audio ID ${subscriptionRequestId}`);
+        activeSubscriptionIds.delete(subscriptionRequestId);
+        client.unsubscribe(subscriptionRequestId).catch((e) =>
+          console.warn('[moq-api] Audio unsubscribe failed:', e)
+        );
+      }
+    };
+
+  } catch (e) {
+    console.error('[moq-api] Audio datagram subscribe failed:', e);
+    if (audioDecoder.state !== 'closed') audioDecoder.close();
+    if (audioContext.state !== 'closed') audioContext.close();
+    throw e;
+  }
+};
+
 export const disconnectMOQ = async (): Promise<void> => {
   if (moqClient) {
     //console.log('[moq-api] Disconnecting MOQ client');
