@@ -24,6 +24,7 @@ import {
   fetchRangeStreamingWithMOQ,
   subscribeToPeer,
   subscribeToChat,
+  subscribeToAudioDatagrams,
   unsubscribeAll,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
@@ -77,6 +78,9 @@ function App() {
 
   // Track cleanup functions (to stop decoders when users leave/turn off cam)
   const subscriptionCleanupsRef = useRef<Record<string, () => void>>({});
+
+  // Track audio subscription cleanup functions
+  const audioSubscriptionCleanupsRef = useRef<Record<string, () => void>>({});
 
   // Initialize the canvas map (you were using this but didn't define it)
   const remoteCanvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({});
@@ -887,6 +891,7 @@ function App() {
       audioTrackName: audioTrackNameRef.current,
     }
 
+    console.log(`[App] Sending media update: camera=${targetCamera}, mic=${targetMic}, videoTrack=${videoTrackNameRef.current}, audioTrack=${audioTrackNameRef.current}`)
     syncService.sendMessage(message)
   }, [syncService, roomState, isCameraOn, isMicOn])
 
@@ -916,7 +921,9 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.log('[App] Camera stopped')
-        setTimeout(() => sendMediaStateUpdate(false, undefined), 100)
+        // Send update with explicit states - pass current mic state to avoid stale closure
+        const currentMicState = isMicOn;
+        setTimeout(() => sendMediaStateUpdate(false, currentMicState), 100)
       } else {
         // Start camera - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
@@ -939,7 +946,9 @@ function App() {
         videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
 
         setIsCameraOn(true)
-        setTimeout(() => sendMediaStateUpdate(true, undefined), 100)
+        // Send update with explicit states - pass current mic state to avoid stale closure
+        const currentMicState = isMicOn;
+        setTimeout(() => sendMediaStateUpdate(true, currentMicState), 100)
         console.log('[App] Camera started, publishing to:', trackPath)
       }
 
@@ -969,6 +978,9 @@ function App() {
         audioTrackNameRef.current = null
         setIsMicOn(false)
         console.log('[App] Microphone stopped')
+        // Send update with explicit states - pass current camera state to avoid stale closure
+        const currentCameraState = isCameraOn;
+        setTimeout(() => sendMediaStateUpdate(currentCameraState, false), 100)
       } else {
         // Start mic - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
@@ -992,10 +1004,10 @@ function App() {
 
         setIsMicOn(true)
         console.log('[App] Microphone started, publishing to:', trackPath)
+        // Send update with explicit states - pass current camera state to avoid stale closure
+        const currentCameraState = isCameraOn;
+        setTimeout(() => sendMediaStateUpdate(currentCameraState, true), 100)
       }
-
-      // Send media state update after state change
-      setTimeout(() => sendMediaStateUpdate(), 100)
     } catch (error) {
       console.error('[App] Error toggling microphone:', error)
     }
@@ -1026,7 +1038,26 @@ function App() {
 
     // Use the service method instead of raw websockets
     const unsubscribe = syncService.onParticipantMediaUpdate((update) => {
-      // 1. Update React State (UI)
+      // 1. Update roomState.users so it stays in sync
+      setRoomState(currentState => {
+        if (!currentState) return currentState;
+        return {
+          ...currentState,
+          users: currentState.users.map(u =>
+            u.id === update.userId
+              ? {
+                ...u,
+                isCameraOn: update.isCameraOn,
+                isMicOn: update.isMicOn,
+                videoTrackName: update.videoTrackName,
+                audioTrackName: update.audioTrackName,
+              }
+              : u
+          )
+        };
+      });
+
+      // 2. Update participants React State (UI)
       setParticipants(prev =>
         prev.map(p =>
           p.id === update.userId
@@ -1044,27 +1075,53 @@ function App() {
       const trackName = update.videoTrackName || `moqtail/${roomState?.roomId}/${update.userId}/video`;
 
       const isRemoteUser = update.userId !== roomState?.userId;
-      // 2. Handle Subscription Logic
+      // 2. Handle Video Subscription Logic
       if (update.isCameraOn && isRemoteUser && trackName) {
+        // Only subscribe if we don't already have an active video subscription
+        if (!subscriptionCleanupsRef.current[update.userId]) {
+          setTimeout(async () => {
+            const canvas = remoteCanvasRefs.current[update.userId];
 
-        if (subscriptionCleanupsRef.current[update.userId]) return;
-
-        setTimeout(async () => {
-          const canvas = remoteCanvasRefs.current[update.userId];
-
-          // Pass the track name from the update message!
-          if (canvas && trackName) {
-            await handleRemoteSubscription(update.userId, trackName, canvas);
-          }
-        }, 50);
-      } else {
+            // Pass the track name from the update message!
+            if (canvas && trackName) {
+              await handleRemoteSubscription(update.userId, trackName, canvas);
+            }
+          }, 50);
+        }
+      } else if (!update.isCameraOn) {
         const cleanup = subscriptionCleanupsRef.current[update.userId];
         if (cleanup) {
           console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
           cleanup(); // <--- Kill the subscription
           delete subscriptionCleanupsRef.current[update.userId]; // <--- Clear the ref so we can sub again later
-          // 2. CRITICAL FIX: Clear the ID from the Set so we can subscribe again later!
+          // CRITICAL FIX: Clear the ID from the Set so we can subscribe again later!
           subscriptionsRef.current.delete(update.userId);
+        }
+      }
+
+      // Handle Audio Subscription (separate from video logic)
+      const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
+      console.log(`[App] Audio check - update.audioTrackName: "${update.audioTrackName}", final: "${audioTrackName}", userId: ${update.userId}`);
+      if (update.isMicOn && isRemoteUser && audioTrackName) {
+        // Only subscribe if we don't already have an active subscription
+        if (!audioSubscriptionCleanupsRef.current[update.userId]) {
+          console.log(`[App] Mic ON for ${update.userId} - Subscribing to audio...`);
+          subscribeToAudioDatagrams(audioTrackName)
+            .then((cleanup) => {
+              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
+              console.log(`[App] Audio subscription active for ${update.userId}`);
+            })
+            .catch((e) => {
+              console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, e);
+            });
+        }
+      } else {
+        // Mic is OFF - cleanup audio subscription
+        const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
+        if (audioCleanup) {
+          console.log(`[App] Mic OFF for ${update.userId} - Unsubscribing from audio...`);
+          audioCleanup();
+          delete audioSubscriptionCleanupsRef.current[update.userId];
         }
       }
     });
