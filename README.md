@@ -16,15 +16,19 @@ Under review, to be posted soon.
 * **Local Certificates**
 
 ### Running the Demo
-TODO: The following should be checked.
 
+
+```bash
 # 1. Install the local CA.
 mkcert -install
 
 # 2. Generate certificate files for 'localhost', '127.0.0.1', and '::1'.
 mkcert -key-file cert/key.pem -cert-file cert/cert.pem localhost 127.0.0.1 ::1
 
-# 3. Run the Docker containers.
+# 3.a. Run the Docker containers for development with hot-reloading
+docker compose -f docker-compose.dev.yml up --build
+
+# 3.b. Or run the Docker containers for production
 docker compose up --build
 ```
 

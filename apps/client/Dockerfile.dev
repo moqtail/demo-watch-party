@@ -1,0 +1,47 @@
+# Development Dockerfile with Vite HMR
+
+# Stage 1: Build moqtail-ts library
+FROM node:22-alpine AS moqtail-builder
+
+RUN apk --no-cache add git
+
+WORKDIR /moqtail
+
+RUN git init . && \
+    git remote add origin https://github.com/streaming-university/moqtail.git && \
+    git fetch --depth 1 origin datagram-support && \
+    git checkout datagram-support
+
+WORKDIR /moqtail/libs/moqtail-ts
+RUN npm install --no-audit --progress=false --ignore-scripts && \
+    npx tsup
+
+# Stage 2: Development environment
+FROM node:22-alpine
+
+WORKDIR /usr/src/moqtail-ts
+
+# Copy built moqtail-ts library from builder stage
+COPY --from=moqtail-builder /moqtail/libs/moqtail-ts/package.json ./
+COPY --from=moqtail-builder /moqtail/libs/moqtail-ts/dist ./dist
+
+# Install moqtail-ts runtime dependencies (heap-js)
+RUN npm install --no-audit --progress=false --omit=dev
+
+WORKDIR /usr/src/app
+
+# Copy package files for dependency installation
+COPY package*.json ./
+
+# Update moqtail-ts dependency path to point to the copied library
+RUN sed -i 's|"moqtail-ts": "file:../../../moqtail/libs/moqtail-ts"|"moqtail-ts": "file:/usr/src/moqtail-ts"|' package.json
+
+RUN npm install --no-audit --progress=false
+
+# Copy source code
+COPY . .
+
+EXPOSE 4173
+
+# Run Vite dev server with HMR enabled for external access
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
