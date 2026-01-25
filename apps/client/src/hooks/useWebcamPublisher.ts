@@ -246,9 +246,6 @@ export async function startVideoPublisher(
           frameData,
         );
 
-        if (session.videoGroupId % 1 === 0) { // Log every group/frame to be sure
-          console.log(`[Publisher] 📤 Enqueueing Group=${session.videoGroupId} Obj=${session.videoObjectId} Size=${chunk.byteLength}`);
-        }
         // PUSH TO PERSISTENT CONTROLLER
         session.videoController.enqueue(moqt);
       } catch (e) {
