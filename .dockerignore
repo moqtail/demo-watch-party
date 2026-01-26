@@ -1,6 +1,4 @@
 # Dependencies
-# Ignore apps (relay builds from git clone, not local files)
-apps
 node_modules
 **/node_modules
 
@@ -16,7 +14,7 @@ dist
 npm-debug.log*
 
 # Documentation
-**/**/*.md
+**/*.md
 target
 
 # Git
@@ -31,7 +29,6 @@ docker-compose*
 
 # IDE and editor configs
 .idea
-# IDE
 .vscode
 *.swp
 *.swo
@@ -54,7 +51,6 @@ misc
 .prettierrc
 .eslintcache
 *.tsbuildinfo
-*.md
 
 # Rust specific
 **/*.rs.bk
@@ -63,4 +59,3 @@ misc
 tmp
 temp
 *.tmp
-**/*.md
