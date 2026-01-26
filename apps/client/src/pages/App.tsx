@@ -91,7 +91,7 @@ function App() {
 
   // State for chat
   const [isChatOpen, setIsChatOpen] = useState(true);
-  const [chatMessage, setChatMessage] = useState('');
+  const [_chatMessage, setChatMessage] = useState('');
   const [chatHistory, setChatHistory] = useState<{ sender: string, text: string, time: string }[]>([]);
 
   // Ref to track active chat subscriptions so we don't duplicate them
@@ -163,18 +163,51 @@ function App() {
   // Track which remote participants are muted locally
   const [mutedParticipants, setMutedParticipants] = useState<Set<string>>(new Set())
 
-  // Toggle local mute for a remote participant
-  const toggleMuteParticipant = useCallback((participantId: string) => {
-    setMutedParticipants(prev => {
-      const newSet = new Set(prev)
-      if (newSet.has(participantId)) {
-        newSet.delete(participantId)
-      } else {
-        newSet.add(participantId)
+  // Toggle local mute for a remote participant (actually unsubscribes/subscribes to audio)
+  const toggleMuteParticipant = useCallback(async (participantId: string) => {
+    const isMuted = mutedParticipants.has(participantId)
+    
+    if (isMuted) {
+      // Currently muted, need to unmute (resubscribe to audio)
+      console.log(`[App] Unmuting participant ${participantId} - resubscribing to audio`)
+      
+      // Find participant to get audio track name
+      const participant = participants.find(p => p.id === participantId)
+      const audioTrackName = participant?.audioTrackName || `watchparty/${currentRoomId}/${participantId}/audio`
+      
+      if (audioTrackName) {
+        try {
+          const cleanup = await subscribeToAudioDatagrams(audioTrackName)
+          audioSubscriptionCleanupsRef.current[participantId] = cleanup
+          console.log(`[App] Audio resubscription established for ${participantId}`)
+        } catch (error) {
+          console.error(`[App] Failed to resubscribe to audio for ${participantId}:`, error)
+        }
       }
-      return newSet
-    })
-  }, [])
+      
+      setMutedParticipants(prev => {
+        const newSet = new Set(prev)
+        newSet.delete(participantId)
+        return newSet
+      })
+    } else {
+      // Currently unmuted, need to mute (unsubscribe from audio)
+      console.log(`[App] Muting participant ${participantId} - unsubscribing from audio`)
+      
+      const audioCleanup = audioSubscriptionCleanupsRef.current[participantId]
+      if (audioCleanup) {
+        audioCleanup()
+        delete audioSubscriptionCleanupsRef.current[participantId]
+        console.log(`[App] Audio unsubscribed for ${participantId}`)
+      }
+      
+      setMutedParticipants(prev => {
+        const newSet = new Set(prev)
+        newSet.add(participantId)
+        return newSet
+      })
+    }
+  }, [mutedParticipants, participants, currentRoomId])
 
   // ============ UTILITY FUNCTIONS ============
 
@@ -1698,7 +1731,7 @@ function App() {
           {videoUrl && (
             <div className="camera-boxes-row">
               {/* Self (You) - First */}
-              {participants.filter(p => p.isLocal).map((localUser, index) => (
+              {participants.filter(p => p.isLocal).map((localUser, _index) => (
                 <div 
                   key={localUser.id} 
                   className="camera-box camera-box-self"
@@ -1715,11 +1748,13 @@ function App() {
                       />
                     ) : (
                       <div className="camera-off-placeholder">
-                        <div className="camera-avatar">👤</div>
+                        <div className="camera-initials">
+                          {localUser.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                        </div>
                       </div>
                     )}
-                    {/* Name overlay at top */}
-                    <div className="camera-name-top">
+                    {/* Name overlay at bottom-left */}
+                    <div className="camera-name-bottom">
                       <span className="camera-name">{localUser.name} (You)</span>
                     </div>
                   </div>
@@ -1727,7 +1762,7 @@ function App() {
               ))}
 
               {/* Remote Participants */}
-              {participants.filter(p => !p.isLocal).map((participant, index) => (
+              {participants.filter(p => !p.isLocal).map((participant, _index) => (
                 <div key={participant.id} className="camera-box">
                   <div className={`camera-video-area ${participant.isCameraOn ? '' : ''}`}>
                     {participant.isCameraOn ? (
@@ -1739,19 +1774,29 @@ function App() {
                       />
                     ) : (
                       <div className="camera-off-placeholder">
-                        <div className="camera-avatar">👤</div>
+                        <div className="camera-initials">
+                          {participant.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                        </div>
                       </div>
                     )}
-                    {/* Mute button - top left, shows on hover */}
+                    {/* Mute button - top right, shows on hover */}
                     <button
                       className={`camera-mute-btn ${mutedParticipants.has(participant.id) ? 'muted' : ''}`}
                       title={mutedParticipants.has(participant.id) ? "Unmute for me" : "Mute for me"}
                       onClick={() => toggleMuteParticipant(participant.id)}
                     >
-                      {mutedParticipants.has(participant.id) ? '🔇' : '🔊'}
+                      {mutedParticipants.has(participant.id) ? (
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/>
+                        </svg>
+                      ) : (
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
+                        </svg>
+                      )}
                     </button>
-                    {/* Name overlay at top */}
-                    <div className="camera-name-top">
+                    {/* Name overlay at bottom-left */}
+                    <div className="camera-name-bottom">
                       <span className="camera-name">{participant.name}</span>
                     </div>
                   </div>

@@ -579,13 +579,25 @@ h3 {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #999;
-  background: #f0f0f0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
 }
 
-.camera-avatar {
-  font-size: 2rem;
-  margin-bottom: 4px;
+/* Initials display for camera off */
+.camera-initials {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #577B9F 0%, #3d5a7a 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  box-shadow: 0 4px 12px rgba(87, 123, 159, 0.4);
 }
 
 .camera-live-badge {
@@ -597,14 +609,29 @@ h3 {
   50% { opacity: 0.7; }
 }
 
-/* Camera Name Top Right - Always visible overlay */
-.camera-name-top {
+/* Camera Name Bottom Left - Always visible overlay */
+.camera-name-bottom {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  bottom: 8px;
+  left: 8px;
   display: flex;
   pointer-events: none;
 }
+
+.camera-name-bottom .camera-name {
+  background: rgba(0, 0, 0, 0.7);
+  color: white;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
+
 
 .camera-name-top .camera-name {
   background: rgba(0, 0, 0, 0.6);
@@ -619,18 +646,17 @@ h3 {
   max-width: 120px;
 }
 
-/* Camera Mute Button - Top left, shows on hover */
+/* Camera Mute Button - Top right, shows on hover */
 .camera-mute-btn {
   position: absolute;
   top: 8px;
-  left: 8px;
-  width: 28px;
-  height: 28px;
+  right: 8px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.5);
-  color: white;
-  font-size: 0.8rem;
+  background: rgba(255, 255, 255, 0.95);
+  color: #333;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -638,6 +664,8 @@ h3 {
   opacity: 0;
   transition: all 0.2s ease;
   z-index: 10;
+  padding: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
 .camera-box:hover .camera-mute-btn {
@@ -645,12 +673,18 @@ h3 {
 }
 
 .camera-mute-btn:hover {
-  background: rgba(87, 123, 159, 0.9);
   transform: scale(1.1);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
 .camera-mute-btn.muted {
-  background: rgba(231, 76, 60, 0.8);
+  background: rgba(244, 67, 54, 0.1);
+  color: #d32f2f;
+  opacity: 1;
+}
+
+.camera-mute-btn.muted:hover {
+  background: rgba(244, 67, 54, 0.2);
 }
 
 /* Camera Name Center - Shows on hover */
@@ -1027,6 +1061,7 @@ h3 {
   padding: 12px 16px;
   border-top: 1px solid rgba(0, 0, 0, 0.1);
   flex-shrink: 0;
+  position: relative;
 }
 
 .chat-quick-emojis {
