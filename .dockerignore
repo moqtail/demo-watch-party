@@ -14,7 +14,7 @@ dist
 npm-debug.log*
 
 # Documentation
-**/**/*.md
+**/*.md
 
 # Git
 .git
