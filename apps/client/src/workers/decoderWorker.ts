@@ -220,16 +220,17 @@ self.onmessage = async (e) => {
     const timestamp = Number(headers.find((h) => ExtensionHeader.isCaptureTimestamp(h))?.timestamp ?? 0n)
 
     if (!audioDecoder) {
-      // console.debug('[DECODER] Creating new audio decoder at', new Date().toISOString())
+      console.log('[DECODER] Creating new audio decoder');
       audioDecoder = new AudioDecoder({
         output: (frame) => {
           const pcm = new Float32Array(frame.numberOfFrames * frame.numberOfChannels)
           frame.copyTo(pcm, { planeIndex: 0 })
+          // Transfer the buffer instead of copying with Array.from()
           self.postMessage({
             type: 'audio',
-            samples: Array.from(pcm),
+            samples: pcm,
             sampleRate: frame.sampleRate,
-          })
+          }, { transfer: [pcm.buffer] })
           frame.close()
         },
         error: (error) => {
@@ -238,11 +239,26 @@ self.onmessage = async (e) => {
       })
       audioDecoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1 })
     }
-    const start = performance.now()
+    const start = performance.now();
+
+    // Skip frames if decoder is falling behind - keep latency low
+    if (audioDecoder.decodeQueueSize > 3) {
+      // Skip this frame to catch up
+      audioFrameCount++
+      return
+    }
+
+    // Get the actual payload data
+    const payloadData = moqtObj?.payload || moqtObj
+    if (!payloadData || payloadData.length === 0) {
+      audioFrameCount++
+      return
+    }
+
     const chunk = new EncodedAudioChunk({
-      timestamp: 0 /* extract from headers or set to 0 */,
-      type: 'key', // or 'delta' if you can distinguish
-      data: new Uint8Array(moqtObj.payload),
+      timestamp: audioFrameCount * 20000, // 20ms per frame in microseconds
+      type: 'key',
+      data: new Uint8Array(payloadData),
     })
 
     try {
@@ -252,15 +268,12 @@ self.onmessage = async (e) => {
       console.error('[DECODER] Audio decode error:', decodeError, 'at', new Date().toISOString())
     }
 
-    const end = performance.now()
-    const decodingTime = end - start
-
     // Send consolidated audio telemetry
-    const glassLatency = serverTimestamp ? serverTimestamp + decodingTime - timestamp : 0
+    const glassLatency = serverTimestamp ? performance.now() - timestamp : 0
     self.postMessage({
       type: 'audio-telemetry',
       latency: glassLatency,
-      throughput: moqtObj.payload.length,
+      throughput: payloadData.length,
     })
   }
 

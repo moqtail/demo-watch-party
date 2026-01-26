@@ -26,6 +26,9 @@ import {
   ExtensionHeaders,
 } from 'moqtail-ts';
 
+// Vite-compatible worklet URL import
+import PCMPlayerProcessorURL from '../workers/pcmPlayerProcessor?url';
+
 const SUPPORTED_VERSIONS = [0xFF00000E]; // MOQT draft 14
 
 interface PublisherSession {
@@ -324,7 +327,6 @@ export async function startAudioPublisher(
     trackAlias: audioTrackAlias,
   });
 
-  // Publish the namespace so relay knows we're publishing
   try {
     const publishResult = await moqClient.publishNamespace(fullTrackName.namespace);
     if (publishResult instanceof PublishNamespaceError) {
@@ -350,14 +352,15 @@ export async function startAudioPublisher(
       chunk.copyTo(payload);
 
       datagramCount++;
-      // Log first 10 datagrams with byte details
-      if (datagramCount <= 10) {
+      const currentObjId = audioObjectId;
+      /*
+      if (datagramCount <= 1000) {
         const firstBytes = Array.from(payload.slice(0, 16)).map(b => b.toString(16).padStart(2, '0')).join(' ');
-        console.log(`[WebcamPublisher] SEND Audio #${datagramCount}, size=${payload.byteLength}, bytes: ${firstBytes}`);
-      } else if (datagramCount % 100 === 0) {
-        console.log(`[WebcamPublisher] Audio datagram #${datagramCount}, payload size: ${payload.byteLength}`);
+        console.log(`[WebcamPublisher] SEND Audio #${datagramCount}, objId=${currentObjId}, size=${payload.byteLength}, bytes: ${firstBytes}`);
+      } else if (datagramCount % 1 === 0) {
+        console.log(`[WebcamPublisher] Audio datagram #${datagramCount}, objId=${currentObjId}, payload size: ${payload.byteLength}`);
       }
-
+      */
       try {
         const moqt = MoqtObject.newWithPayload(
           fullTrackName,
@@ -388,38 +391,69 @@ export async function startAudioPublisher(
   audioEncoder.configure(config);
   console.log('[WebcamPublisher] AudioEncoder configured for datagrams:', config);
 
-  // Setup Web Audio API to capture audio
+  // Setup Web Audio API to capture audio using AudioWorklet
   audioContext = new AudioContext({ sampleRate: 48000 });
+  
+  // Load the audio encoder worklet
+  await audioContext.audioWorklet.addModule(PCMPlayerProcessorURL);
+  
   const source = audioContext.createMediaStreamSource(stream);
+  const audioNode = new AudioWorkletNode(audioContext, 'audio-encoder-processor');
+  source.connect(audioNode);
+  audioNode.connect(audioContext.destination);
 
-  // Buffer size must be a power of 2
-  const BUFFER_SIZE = 1024;
-  const scriptNode = audioContext.createScriptProcessor(BUFFER_SIZE, 1, 1);
+  // PCM buffer management - collect 960 samples (20ms @ 48kHz) before encoding
+  const AUDIO_PACKET_SAMPLES = 960;
+  let pcmBuffer: Float32Array[] = [];
 
-  scriptNode.onaudioprocess = (event) => {
+  audioNode.port.onmessage = (event) => {
     if (!encoderActive || !audioEncoder) return;
 
-    const inputData = event.inputBuffer.getChannelData(0);
+    const samples = event.data as Float32Array;
+    pcmBuffer.push(samples);
 
-    try {
-      const audioData = new AudioData({
-        format: 'f32',
-        sampleRate: 48000,
-        numberOfFrames: inputData.length,
-        numberOfChannels: 1,
-        timestamp: performance.now() * 1000,
-        data: inputData.buffer,
-      });
-
-      audioEncoder.encode(audioData);
-      audioData.close();
-    } catch (e) {
-      // Ignore encoding errors
+    // Calculate total samples in buffer
+    let totalSamples = pcmBuffer.reduce((sum, arr) => sum + arr.length, 0);
+    
+    // When we have enough samples, encode them
+    while (totalSamples >= AUDIO_PACKET_SAMPLES) {
+      const out = new Float32Array(AUDIO_PACKET_SAMPLES);
+      let offset = 0;
+      
+      while (offset < AUDIO_PACKET_SAMPLES && pcmBuffer.length > 0) {
+        const needed = AUDIO_PACKET_SAMPLES - offset;
+        const chunk = pcmBuffer[0];
+        
+        if (chunk.length <= needed) {
+          out.set(chunk, offset);
+          offset += chunk.length;
+          pcmBuffer.shift();
+        } else {
+          out.set(chunk.subarray(0, needed), offset);
+          pcmBuffer[0] = chunk.subarray(needed);
+          offset += needed;
+        }
+      }
+      
+      try {
+        const audioData = new AudioData({
+          format: 'f32',
+          sampleRate: 48000,
+          numberOfFrames: AUDIO_PACKET_SAMPLES,
+          numberOfChannels: 1,
+          timestamp: performance.now() * 1000,
+          data: out.buffer,
+        });
+        
+        audioEncoder.encode(audioData);
+        audioData.close();
+      } catch (e) {
+        // Ignore encoding errors
+      }
+      
+      totalSamples -= AUDIO_PACKET_SAMPLES;
     }
   };
-
-  source.connect(scriptNode);
-  scriptNode.connect(audioContext.destination);
 
   console.log('[WebcamPublisher] Audio publishing started (datagrams):', trackPath);
 
