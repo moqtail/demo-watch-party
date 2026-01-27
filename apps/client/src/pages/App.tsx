@@ -15,6 +15,7 @@
  */
 
 import { useEffect, useState, useRef, useCallback } from 'react'
+import { Eye, EyeOff, Volume2, VolumeX, Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, Info } from 'lucide-react'
 import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
@@ -162,6 +163,12 @@ function App() {
   
   // Track which remote participants are muted locally
   const [mutedParticipants, setMutedParticipants] = useState<Set<string>>(new Set())
+  
+  // Track which remote participants have their video unsubscribed locally
+  const [videoUnsubscribedParticipants, setVideoUnsubscribedParticipants] = useState<Set<string>>(new Set())
+  
+  // Track expanded/maximized participant video
+  const [expandedParticipantId, setExpandedParticipantId] = useState<string | null>(null)
 
   // Toggle local mute for a remote participant (actually unsubscribes/subscribes to audio)
   const toggleMuteParticipant = useCallback(async (participantId: string) => {
@@ -208,6 +215,105 @@ function App() {
       })
     }
   }, [mutedParticipants, participants, currentRoomId])
+
+  // Toggle local video subscription for a remote participant (unsubscribes/subscribes to video)
+  const toggleVideoSubscription = useCallback(async (participantId: string) => {
+    const isUnsubscribed = videoUnsubscribedParticipants.has(participantId)
+    
+    if (isUnsubscribed) {
+      // Currently unsubscribed, need to resubscribe to video
+      console.log(`[App] Resubscribing to video for participant ${participantId}`)
+      
+      // Find participant to get video track name
+      const participant = participants.find(p => p.id === participantId)
+      const videoTrackName = participant?.videoTrackName || `watchparty/${currentRoomId}/${participantId}/video`
+      
+      // First, update state to show canvas (so it gets rendered and ref becomes available)
+      setVideoUnsubscribedParticipants(prev => {
+        const newSet = new Set(prev)
+        newSet.delete(participantId)
+        return newSet
+      })
+      
+      // Wait a brief moment for React to render the canvas
+      await new Promise(resolve => setTimeout(resolve, 50))
+      
+      const canvas = remoteCanvasRefs.current[participantId]
+      console.log(`[App] Track name: ${videoTrackName}, Canvas exists: ${!!canvas}`)
+      
+      if (videoTrackName && canvas) {
+        try {
+          // Make sure subscriptionsRef doesn't block us
+          subscriptionsRef.current.delete(participantId)
+          
+          // Reset canvas - create fresh context
+          const width = canvas.width || 640
+          const height = canvas.height || 360
+          canvas.width = width
+          canvas.height = height
+          
+          // Mark as subscribing before the async call
+          subscriptionsRef.current.add(participantId)
+          
+          console.log(`[App] Calling subscribeToPeer for ${videoTrackName}`)
+          const cleanup = await subscribeToPeer(videoTrackName, canvas)
+          subscriptionCleanupsRef.current[participantId] = cleanup
+          
+          console.log(`[App] Video resubscription established for ${participantId}`)
+        } catch (error) {
+          console.error(`[App] Failed to resubscribe to video for ${participantId}:`, error)
+          // Remove from subscriptionsRef on failure
+          subscriptionsRef.current.delete(participantId)
+          // Revert state on failure
+          setVideoUnsubscribedParticipants(prev => {
+            const newSet = new Set(prev)
+            newSet.add(participantId)
+            return newSet
+          })
+        }
+      } else {
+        console.error(`[App] Missing trackName (${videoTrackName}) or canvas (${!!canvas}) for resubscription to ${participantId}`)
+        // Revert state if canvas not found
+        setVideoUnsubscribedParticipants(prev => {
+          const newSet = new Set(prev)
+          newSet.add(participantId)
+          return newSet
+        })
+      }
+    } else {
+      // Currently subscribed, need to unsubscribe from video
+      console.log(`[App] Unsubscribing from video for participant ${participantId}`)
+      
+      const videoCleanup = subscriptionCleanupsRef.current[participantId]
+      if (videoCleanup) {
+        console.log(`[App] Calling cleanup function for ${participantId}`)
+        videoCleanup()
+        delete subscriptionCleanupsRef.current[participantId]
+        // Also remove from subscriptionsRef to allow resubscription later
+        subscriptionsRef.current.delete(participantId)
+        console.log(`[App] Video unsubscribed for ${participantId}`)
+      } else {
+        console.log(`[App] No cleanup function found for ${participantId}`)
+      }
+      
+      // Clear the canvas with gray background
+      const canvas = remoteCanvasRefs.current[participantId]
+      if (canvas) {
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.fillStyle = '#1f2937' // Gray background like video off
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+        }
+      }
+      
+      // Update UI state after cleanup
+      setVideoUnsubscribedParticipants(prev => {
+        const newSet = new Set(prev)
+        newSet.add(participantId)
+        return newSet
+      })
+    }
+  }, [videoUnsubscribedParticipants, participants, currentRoomId])
 
   // ============ UTILITY FUNCTIONS ============
 
@@ -1761,43 +1867,83 @@ function App() {
                 </div>
               ))}
 
+              {/* Overlay for expanded video */}
+              {expandedParticipantId && (
+                <div 
+                  className="expanded-overlay" 
+                  onClick={() => setExpandedParticipantId(null)}
+                />
+              )}
+
               {/* Remote Participants */}
               {participants.filter(p => !p.isLocal).map((participant, _index) => (
-                <div key={participant.id} className="camera-box">
-                  <div className={`camera-video-area ${participant.isCameraOn ? '' : ''}`}>
-                    {participant.isCameraOn ? (
-                      <canvas
-                        ref={(el) => {
-                          remoteCanvasRefs.current[participant.id] = el
-                        }}
-                        className="camera-feed"
-                      />
-                    ) : (
+                <div key={participant.id} className={`camera-box ${expandedParticipantId === participant.id ? 'expanded' : ''}`}>
+                  <div className={`camera-video-area`}>
+                    {/* Always render the canvas so the ref persists */}
+                    <canvas
+                      ref={(el) => {
+                        if (el) remoteCanvasRefs.current[participant.id] = el
+                      }}
+                      className="camera-feed"
+                      style={{ 
+                        display: participant.isCameraOn && !videoUnsubscribedParticipants.has(participant.id) ? 'block' : 'none' 
+                      }}
+                    />
+                    {/* Show placeholder when camera is off OR video is unsubscribed */}
+                    {(!participant.isCameraOn || videoUnsubscribedParticipants.has(participant.id)) && (
                       <div className="camera-off-placeholder">
                         <div className="camera-initials">
                           {participant.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
                         </div>
                       </div>
                     )}
-                    {/* Mute button - top right, shows on hover */}
-                    <button
-                      className={`camera-mute-btn ${mutedParticipants.has(participant.id) ? 'muted' : ''}`}
-                      title={mutedParticipants.has(participant.id) ? "Unmute for me" : "Mute for me"}
-                      onClick={() => toggleMuteParticipant(participant.id)}
-                    >
-                      {mutedParticipants.has(participant.id) ? (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/>
-                        </svg>
-                      ) : (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
-                        </svg>
-                      )}
-                    </button>
                     {/* Name overlay at bottom-left */}
                     <div className="camera-name-bottom">
                       <span className="camera-name">{participant.name}</span>
+                    </div>
+                    {/* Maximize button - top right - demo-timetravel style */}
+                    <div className="camera-controls-top">
+                      <button
+                        className="camera-control-btn info-btn"
+                        title={`Info about ${participant.name}`}
+                        onClick={() => {/* Info functionality to be added later */}}
+                      >
+                        <Info size={14} />
+                      </button>
+                      <button
+                        className="camera-control-btn maximize-btn"
+                        title={expandedParticipantId === participant.id ? `Minimize ${participant.name}'s video` : `Maximize ${participant.name}'s video`}
+                        onClick={() => setExpandedParticipantId(expandedParticipantId === participant.id ? null : participant.id)}
+                      >
+                        <Maximize2 size={14} />
+                      </button>
+                    </div>
+                    {/* Control buttons - bottom right - demo-timetravel style */}
+                    <div className="camera-controls-bottom">
+                      {/* Audio toggle button - Mic/MicOff like bottom panel */}
+                      <button
+                        className={`camera-control-btn ${mutedParticipants.has(participant.id) ? 'off' : ''}`}
+                        title={mutedParticipants.has(participant.id) ? `Unmute ${participant.name}` : `Mute ${participant.name}`}
+                        onClick={() => toggleMuteParticipant(participant.id)}
+                      >
+                        {mutedParticipants.has(participant.id) ? (
+                          <MicOff size={14} />
+                        ) : (
+                          <Mic size={14} />
+                        )}
+                      </button>
+                      {/* Video subscription toggle button */}
+                      <button
+                        className={`camera-control-btn ${videoUnsubscribedParticipants.has(participant.id) ? 'off' : ''}`}
+                        title={videoUnsubscribedParticipants.has(participant.id) ? `Open ${participant.name}'s video` : `Close ${participant.name}'s video`}
+                        onClick={() => toggleVideoSubscription(participant.id)}
+                      >
+                        {videoUnsubscribedParticipants.has(participant.id) ? (
+                          <VideoOff size={14} />
+                        ) : (
+                          <Video size={14} />
+                        )}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -1940,13 +2086,9 @@ function App() {
               title={isMicOn ? "Mute" : "Unmute"}
             >
               {isMicOn ? (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
-                </svg>
+                <Mic size={20} />
               ) : (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/>
-                </svg>
+                <MicOff size={20} />
               )}
             </button>
             <button
@@ -1955,13 +2097,9 @@ function App() {
               title={isCameraOn ? "Stop Video" : "Start Video"}
             >
               {isCameraOn ? (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
-                </svg>
+                <Video size={20} />
               ) : (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
-                </svg>
+                <VideoOff size={20} />
               )}
             </button>
             <button
@@ -1969,9 +2107,7 @@ function App() {
               onClick={handleLeaveRoom}
               title="Leave"
             >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/>
-              </svg>
+              <PhoneOff size={20} />
             </button>
             {/* Chat Toggle - on the right */}
             <button
@@ -1979,9 +2115,7 @@ function App() {
               onClick={() => setIsChatOpen(!isChatOpen)}
               title={isChatOpen ? "Close chat" : "Open chat"}
             >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/>
-              </svg>
+              <MessageSquare size={20} />
             </button>
           </div>
         </div>
