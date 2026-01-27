@@ -25,7 +25,6 @@ interface SyncStatusIndicatorProps {
   syncDelta?: number; // For followers - difference from leader in seconds
   isConnected: boolean;
   
-  // -- NEW PROPS START --
   skipThreshold?: number;
   onSkipThresholdChange?: (val: number) => void;
   
@@ -34,7 +33,6 @@ interface SyncStatusIndicatorProps {
   
   pacingRate?: number;
   onPacingRateChange?: (val: number) => void;
-  // -- NEW PROPS END --
 
   minDriftMs?: number; // Minimum allowed drift in milliseconds
   maxDriftMs?: number; // Maximum allowed drift in milliseconds
@@ -48,7 +46,6 @@ export function SyncStatusIndicator({
   syncDelta,
   isConnected,
   
-  // Defaults matching App.tsx
   skipThreshold = 0.5,
   onSkipThresholdChange,
   deadzone = 0.05,
