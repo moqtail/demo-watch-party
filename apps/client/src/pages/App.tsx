@@ -51,11 +51,11 @@ const MSE_MIME = 'video/mp4; codecs="avc1.64001F, mp4a.40.2"'
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
   // Threshold 1 (Stay -> Pace): Default 50ms
-  deadzoneSeconds: 0.05,
+  deadzoneSeconds: 0.2,
   // Threshold 2 (Pace -> Skip): Default from settings
-  skipThresholdSeconds: window.appSettings.defaultMaxAllowedDriftMs / 1000,
+  skipThresholdSeconds: 1,
   // Pacing Rate: Default 20%
-  pacingRate: 0.2,
+  pacingRate: 0.05,
   leaderBroadcastIntervalMs: window.appSettings.leaderBroadcastIntervalMs,
   wsUrl: window.appSettings.wsUrl,
   wsReconnectDelayMs: window.appSettings.wsReconnectDelayMs,

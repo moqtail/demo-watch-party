@@ -199,52 +199,52 @@ export function SyncStatusIndicator({
                 {/* 1. Deadzone Setting */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                    <span style={{ fontWeight: '600', color: '#495057' }}>Wait Zone (Deadzone)</span>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Stable Zone (Synced)</span>
                     <span style={{ color: '#577B9F' }}>{(deadzone * 1000).toFixed(0)}ms</span>
                   </div>
                   <input
                     type="range"
                     min="0"
-                    max="200"
+                    max="500"
                     step="10"
                     value={deadzone * 1000}
                     onChange={(e) => onDeadzoneChange?.(parseInt(e.target.value) / 1000)}
                     style={{ width: '100%', cursor: 'pointer' }}
                   />
                   <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
-                    Drift below this is ignored.
+                    Drift below this value is ignored.
                   </div>
                 </div>
 
                 {/* 2. Skip Threshold Setting */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                    <span style={{ fontWeight: '600', color: '#495057' }}>Skip Threshold</span>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Force Jump Threshold</span>
                     <span style={{ color: '#577B9F' }}>{(skipThreshold * 1000).toFixed(0)}ms</span>
                   </div>
                   <input
                     type="range"
-                    min={minDriftMs}
-                    max={maxDriftMs}
+                    min={500}
+                    max={2000}
                     step="50"
                     value={skipThreshold * 1000}
                     onChange={(e) => onSkipThresholdChange?.(parseInt(e.target.value) / 1000)}
                     style={{ width: '100%', cursor: 'pointer' }}
                   />
                   <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
-                    Hard seek if drift exceeds this.
+                    Force jump if drift exceeds this value.
                   </div>
                 </div>
 
                 {/* 3. Pacing Rate Setting */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                    <span style={{ fontWeight: '600', color: '#495057' }}>Catch-up Speed</span>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Speed Adjustment Rate</span>
                     <span style={{ color: '#577B9F' }}>±{(pacingRate * 100).toFixed(0)}%</span>
                   </div>
                   <input
                     type="range"
-                    min="5"
+                    min="0"
                     max="50"
                     step="5"
                     value={pacingRate * 100}
@@ -252,7 +252,7 @@ export function SyncStatusIndicator({
                     style={{ width: '100%', cursor: 'pointer' }}
                   />
                   <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
-                    Playback rate change to catch up.
+                    Adjust playback speed rate (speed up or slow down) to sync with the leader.
                   </div>
                 </div>
 
