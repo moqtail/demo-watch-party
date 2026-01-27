@@ -5,7 +5,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -51,7 +51,12 @@ import './App.css'
 const MSE_MIME = 'video/mp4; codecs="avc1.64001F, mp4a.40.2"'
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
-  deltaThresholdSeconds: window.appSettings.deltaThresholdSeconds,
+  // Threshold 1 (Stay -> Pace): Default 50ms
+  deadzoneSeconds: 0.2,
+  // Threshold 2 (Pace -> Skip): Default from settings
+  skipThresholdSeconds: 1,
+  // Pacing Rate: Default 20%
+  pacingRate: 0.05,
   leaderBroadcastIntervalMs: window.appSettings.leaderBroadcastIntervalMs,
   wsUrl: window.appSettings.wsUrl,
   wsReconnectDelayMs: window.appSettings.wsReconnectDelayMs,
@@ -60,10 +65,7 @@ const DEFAULT_SYNC_CONFIG: SyncConfig = {
 function App() {
   const [settings] = useState<AppSettings>(window.appSettings)
 
-  const [syncConfig, setSyncConfig] = useState<SyncConfig>({
-    ...DEFAULT_SYNC_CONFIG,
-    deltaThresholdSeconds: window.appSettings.defaultMaxAllowedDriftMs / 1000,
-  })
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(DEFAULT_SYNC_CONFIG)
 
   const [requestState, setRequestState] = useState<RequestState>({
     isLoading: false,
@@ -89,6 +91,8 @@ function App() {
   const remoteCanvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({});
 
   const publisherSessionInitialized = useRef(false);
+
+  const subscriberOperationQueues = useRef<Record<string, Promise<void>>>({});
 
   // State for chat
   const [isChatOpen, setIsChatOpen] = useState(true);
@@ -160,7 +164,7 @@ function App() {
   const audioPublisherRef = useRef<{ stop: () => Promise<void> } | null>(null)
   const videoTrackNameRef = useRef<string | null>(null)
   const audioTrackNameRef = useRef<string | null>(null)
-  
+
   // Track which remote participants are muted locally
   const [mutedParticipants, setMutedParticipants] = useState<Set<string>>(new Set())
   
@@ -1195,7 +1199,7 @@ function App() {
 
     // Use the service method instead of raw websockets
     const unsubscribe = syncService.onParticipantMediaUpdate((update) => {
-      // 1. Update React State (UI)
+      // 1. Update React State (UI) - KEEPS UI SNAPPY
       setParticipants(prev =>
         prev.map(p =>
           p.id === update.userId
@@ -1210,66 +1214,7 @@ function App() {
         )
       );
 
-      const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
-
-      const isRemoteUser = update.userId !== roomState?.userId;
-      // 2. Handle Video Subscription Logic (only for remote users)
-      if (!isRemoteUser) {
-        // Skip subscription logic for our own updates
-      } else if (update.isCameraOn && trackName) {
-        // Only subscribe if not already subscribed
-        if (!subscriptionCleanupsRef.current[update.userId]) {
-          setTimeout(async () => {
-          const canvas = remoteCanvasRefs.current[update.userId];
-
-          // Pass the track name from the update message!
-          if (canvas && trackName) {
-            await handleRemoteSubscription(update.userId, trackName, canvas);
-          }
-        }, 50);
-        }
-      } else if (!update.isCameraOn) {
-        // Only cleanup when camera is explicitly OFF
-        // ALWAYS clear the Set first, even if cleanup doesn't exist yet
-        subscriptionsRef.current.delete(update.userId);
-        
-        const cleanup = subscriptionCleanupsRef.current[update.userId];
-        if (cleanup) {
-          console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
-          cleanup(); // <--- Kill the subscription
-          delete subscriptionCleanupsRef.current[update.userId]; // <--- Clear the ref so we can sub again later
-        }
-      }
-
-      // 3. Handle Audio Subscription Logic
-      const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
-      
-      if (update.isMicOn && isRemoteUser && audioTrackName) {
-        // Check if we already have an audio subscription
-        if (!audioSubscriptionCleanupsRef.current[update.userId]) {
-          console.log(`[App] Mic ON for ${update.userId} - Subscribing to audio datagrams: ${audioTrackName}`);
-        
-        setTimeout(async () => {
-          try {
-            const cleanup = await subscribeToAudioDatagrams(audioTrackName);
-            audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
-            console.log(`[App] Audio subscription established for ${update.userId}`);
-          } catch (error) {
-            console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, error);
-          }
-        }, 50);
-        }
-      } else if (!update.isMicOn && isRemoteUser) {
-        // Clean up audio subscription when mic turns off
-        const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
-        if (audioCleanup) {
-          console.log(`[App] Mic OFF for ${update.userId} - Unsubscribing from audio...`);
-          audioCleanup();
-          delete audioSubscriptionCleanupsRef.current[update.userId];
-        }
-      }
-
-      // 4. Keep roomState in sync
+      // 2. Keep roomState in sync (Moved up slightly for clarity, no logic change)
       setRoomState(prev => {
         if (!prev) return prev;
         return {
@@ -1281,6 +1226,95 @@ function App() {
           ),
         };
       });
+
+      const isRemoteUser = update.userId !== roomState?.userId;
+
+      // If it's us, we don't need to subscribe.
+      if (!isRemoteUser) return;
+
+      // ============================================================
+      // THE FIX: SERIALIZED OPERATION QUEUE
+      // ============================================================
+
+      // Get the existing promise chain for this user (or start a new one)
+      const previousOperation = subscriberOperationQueues.current[update.userId] || Promise.resolve();
+
+      // Append this new update to the end of the line
+      const nextOperation = previousOperation.then(async () => {
+
+        // --- VIDEO LOGIC (Serialized) ---
+        const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
+
+        if (update.isCameraOn && trackName) {
+          // CHECK: Only subscribe if we are NOT already subscribed
+          if (!subscriptionCleanupsRef.current[update.userId]) {
+            const canvas = remoteCanvasRefs.current[update.userId];
+            if (canvas) {
+              try {
+                // We AWAIT here. The next update cannot run until this finishes.
+                // This prevents the "Unsubscribe while Subscribing" crash.
+                const cleanup = await handleRemoteSubscription(update.userId, trackName, canvas);
+
+                // Double-check we haven't been cancelled while waiting
+                if (!subscriptionCleanupsRef.current[update.userId]) {
+                  subscriptionCleanupsRef.current[update.userId] = cleanup;
+                } else {
+                  cleanup(); // Weird edge case, clean up just in case
+                }
+              } catch (e) {
+                console.error(`[Queue] Video sub failed for ${update.userId}`, e);
+              }
+            }
+          }
+        }
+        else if (!update.isCameraOn) {
+          // Clean up VIDEO
+          const cleanup = subscriptionCleanupsRef.current[update.userId];
+          if (cleanup) {
+            console.log(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
+            try {
+              await cleanup(); // Wait for network to finish unsubscribing
+            } catch (e) { console.warn(e); }
+
+            delete subscriptionCleanupsRef.current[update.userId];
+            subscriptionsRef.current.delete(update.userId);
+          }
+        }
+
+        // --- AUDIO LOGIC (Serialized) ---
+        const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
+
+        if (update.isMicOn && audioTrackName) {
+          // CHECK: Only subscribe if not already subscribed
+          if (!audioSubscriptionCleanupsRef.current[update.userId]) {
+            console.log(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
+            try {
+              const cleanup = await subscribeToAudioDatagrams(audioTrackName);
+              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
+            } catch (error) {
+              console.error(`[Queue] Audio sub failed for ${update.userId}:`, error);
+            }
+          }
+        }
+        else if (!update.isMicOn) {
+          // Clean up AUDIO
+          const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
+          if (audioCleanup) {
+            console.log(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
+            try {
+              await audioCleanup();
+            } catch (e) { console.warn(e); }
+
+            delete audioSubscriptionCleanupsRef.current[update.userId];
+          }
+        }
+
+      }).catch((err) => {
+        console.error(`[Queue] Critical error in media queue for ${update.userId}`, err);
+      });
+
+      // Update the Ref so the next event waits for this one
+      subscriberOperationQueues.current[update.userId] = nextOperation;
     });
 
     return () => {
@@ -1760,7 +1794,7 @@ function App() {
       ) : (
         <div className="room-page-container">
           {/* Header Bar - Shows on hover */}
-          <div 
+          <div
             className={`room-header-bar ${isHeaderHovered ? 'header-visible' : 'header-hidden'}`}
             onMouseEnter={() => setIsHeaderHovered(true)}
             onMouseLeave={() => setIsHeaderHovered(false)}
@@ -1774,13 +1808,25 @@ function App() {
                   totalUsers={roomState?.totalUsers || 0}
                   syncDelta={userRole === 'follower' ? syncDelta : undefined}
                   isConnected={isConnected}
-                  deltaThreshold={userRole === 'follower' ? syncConfig.deltaThresholdSeconds : undefined}
-                  onDeltaThresholdChange={(newMs) => {
-                    setSyncConfig(prev => ({
-                      ...prev,
-                      deltaThresholdSeconds: newMs / 1000,
-                    }));
-                  }}
+
+                  // NEW: SKIP THRESHOLD (Zone 3)
+                  skipThreshold={userRole === 'follower' ? syncConfig.skipThresholdSeconds : undefined}
+                  onSkipThresholdChange={(newVal) => setSyncConfig(p => ({
+                    ...p, skipThresholdSeconds: newVal
+                  }))}
+
+                  // NEW: DEADZONE (Zone 1)
+                  deadzone={userRole === 'follower' ? syncConfig.deadzoneSeconds : undefined}
+                  onDeadzoneChange={(newVal) => setSyncConfig(p => ({
+                    ...p, deadzoneSeconds: newVal
+                  }))}
+
+                  // NEW: PACING (Zone 2)
+                  pacingRate={userRole === 'follower' ? syncConfig.pacingRate : undefined}
+                  onPacingRateChange={(newVal) => setSyncConfig(p => ({
+                    ...p, pacingRate: newVal
+                  }))}
+
                   minDriftMs={settings.syncMinAllowedDriftMs}
                   maxDriftMs={settings.syncMaxAllowedDriftMs}
                 />
@@ -1824,7 +1870,7 @@ function App() {
 
           {/* Header Indicator - only icon is hoverable */}
           {!isHeaderHovered && (
-            <div 
+            <div
               className="header-indicator"
               onMouseEnter={() => setIsHeaderHovered(true)}
             >
@@ -2062,14 +2108,14 @@ function App() {
             {/* Chat Panel - Right Side */}
             {isChatOpen && (
               <div className="chat-panel">
-                <button 
+                <button
                   className="chat-close-btn"
                   onClick={() => setIsChatOpen(false)}
                   title="Close chat"
                 >
                   ✕
                 </button>
-                <Chat 
+                <Chat
                   messages={chatHistory}
                   onSendMessage={handleSendMessage}
                   currentUserName={roomState?.users.find(u => u.id === roomState.userId)?.name}
