@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "apps/moqtail-pub",
+    "apps/publisher",
+]
+resolver = "2"

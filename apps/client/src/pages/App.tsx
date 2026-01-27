@@ -18,7 +18,7 @@ import { useEffect, useState, useRef, useCallback } from 'react'
 import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
-  subscribeToDemo,
+  subscribeToTrack,
   requestInitWithMOQ,
   requestFragmentRangeBodyWithMOQ,
   fetchRangeStreamingWithMOQ,
@@ -26,6 +26,7 @@ import {
   subscribeToChat,
   subscribeToAudioDatagrams,
   unsubscribeAll,
+  getLiveTrackInitData,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -47,7 +48,14 @@ import {
 import '../MP4Requester.css'
 import './App.css'
 
+import {
+  Tuple,
+  FullTrackName
+} from 'moqtail-ts/model'
+
 const MSE_MIME = 'video/mp4; codecs="avc1.64001F, mp4a.40.2"'
+const MSE_MIME_LIVE = 'video/mp4; codecs="avc1.42C01E, mp4a.40.2"'
+//const MSE_MIME_LIVE = 'video/mp4; codecs="avc1.42C01E"'
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
   deltaThresholdSeconds: window.appSettings.deltaThresholdSeconds,
@@ -74,6 +82,8 @@ function App() {
 
   const [relaySubscribed, setRelaySubscribed] = useState(false)
   const hasAutoSubscribedRef = useRef(false)
+
+  const [mainTrackName, setMainTrackName] = useState<FullTrackName | null>(null)
 
   // Track which peers we are currently subscribed to
   const subscriptionsRef = useRef<Set<string>>(new Set());
@@ -159,7 +169,7 @@ function App() {
   const audioPublisherRef = useRef<{ stop: () => Promise<void> } | null>(null)
   const videoTrackNameRef = useRef<string | null>(null)
   const audioTrackNameRef = useRef<string | null>(null)
-  
+
   // Track which remote participants are muted locally
   const [mutedParticipants, setMutedParticipants] = useState<Set<string>>(new Set())
 
@@ -258,11 +268,7 @@ function App() {
 
   // Check WebTransport support on mount
   useEffect(() => {
-    if (typeof WebTransport === 'undefined') {
-      setIsWebTransportSupported(false)
-    } else {
-      setIsWebTransportSupported(true)
-    }
+    setIsWebTransportSupported(typeof WebTransport !== 'undefined')
   }, [])
 
   // Auto-subscribe to relay once when app loads
@@ -270,7 +276,12 @@ function App() {
     const autoSubscribe = async () => {
       if (!hasAutoSubscribedRef.current && isWebTransportSupported) {
         try {
-          await subscribeToDemo()
+          const namespaceStr = "moqtail-watch-party-on-demand";
+          const trackNameStr = "bbb";
+          console.log('[moq-api] Subscribing to demo track. Namespace:', namespaceStr, 'Track:', trackNameStr);
+          const namespace = Tuple.fromUtf8Path(namespaceStr);
+          const fullTrackName = FullTrackName.tryNew(namespace, trackNameStr);
+          await subscribeToTrack(fullTrackName)
           setRelaySubscribed(true)
           hasAutoSubscribedRef.current = true
         } catch (err) {
@@ -742,7 +753,18 @@ function App() {
       setRequestState({ isLoading: true, error: null })
 
       const video = serverConfig.videoCatalog.find(v => v.id === videoId)
-      const trackName = video?.trackName || 'moqtail/demo'
+      const fullTrackNameStr = video?.trackName || 'moqtail/demo'
+
+      const parts = fullTrackNameStr.split('/');
+      const trackName = parts.pop() || '';
+      const namespaceStr = parts.join('/');
+
+      const namespace = Tuple.fromUtf8Path(namespaceStr);
+      const fullTrackName = FullTrackName.tryNew(namespace, trackName);
+
+      console.log(`[App] Joining room ${roomId} as ${role} (${userName}) with track ${namespaceStr}/${trackName}`)
+
+      setMainTrackName(fullTrackName)
 
       let joinSuccessful = false
       let joinError: string | null = null
@@ -761,7 +783,7 @@ function App() {
       const unsubRoomState = syncService.onRoomState(handleRoomStateOnce)
       const unsubError = syncService.onError(handleErrorOnce)
 
-      syncService.joinRoom(roomId, role, userName, trackName)
+      syncService.joinRoom(roomId, role, userName, fullTrackNameStr)
 
       await new Promise(resolve => setTimeout(resolve, 800))
 
@@ -782,7 +804,7 @@ function App() {
       setCurrentRoomId(roomId)
       setCurrentPage('room')
 
-      await handleJoinRoomClick(role)
+      await handleJoinRoomClick(role, fullTrackName)
 
     } catch (err) {
       console.error('[App] Join room failed', err)
@@ -1081,19 +1103,19 @@ function App() {
         // Only subscribe if not already subscribed
         if (!subscriptionCleanupsRef.current[update.userId]) {
           setTimeout(async () => {
-          const canvas = remoteCanvasRefs.current[update.userId];
+            const canvas = remoteCanvasRefs.current[update.userId];
 
-          // Pass the track name from the update message!
-          if (canvas && trackName) {
-            await handleRemoteSubscription(update.userId, trackName, canvas);
-          }
-        }, 50);
+            // Pass the track name from the update message!
+            if (canvas && trackName) {
+              await handleRemoteSubscription(update.userId, trackName, canvas);
+            }
+          }, 50);
         }
       } else if (!update.isCameraOn) {
         // Only cleanup when camera is explicitly OFF
         // ALWAYS clear the Set first, even if cleanup doesn't exist yet
         subscriptionsRef.current.delete(update.userId);
-        
+
         const cleanup = subscriptionCleanupsRef.current[update.userId];
         if (cleanup) {
           console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
@@ -1104,21 +1126,21 @@ function App() {
 
       // 3. Handle Audio Subscription Logic
       const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
-      
+
       if (update.isMicOn && isRemoteUser && audioTrackName) {
         // Check if we already have an audio subscription
         if (!audioSubscriptionCleanupsRef.current[update.userId]) {
           console.log(`[App] Mic ON for ${update.userId} - Subscribing to audio datagrams: ${audioTrackName}`);
-        
-        setTimeout(async () => {
-          try {
-            const cleanup = await subscribeToAudioDatagrams(audioTrackName);
-            audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
-            console.log(`[App] Audio subscription established for ${update.userId}`);
-          } catch (error) {
-            console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, error);
-          }
-        }, 50);
+
+          setTimeout(async () => {
+            try {
+              const cleanup = await subscribeToAudioDatagrams(audioTrackName);
+              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
+              console.log(`[App] Audio subscription established for ${update.userId}`);
+            } catch (error) {
+              console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, error);
+            }
+          }, 50);
         }
       } else if (!update.isMicOn && isRemoteUser) {
         // Clean up audio subscription when mic turns off
@@ -1229,7 +1251,7 @@ function App() {
     }
   }, [isCameraOn])
 
-  const handleJoinRoomClick = async (role: UserRole) => {
+  const handleJoinRoomClick = async (role: UserRole, fullTrackName: FullTrackName) => {
     try {
       setRequestState({ isLoading: true, error: null });
       streamingRef.current = true;
@@ -1250,6 +1272,8 @@ function App() {
       mediaSourceRef.current = ms;
       const url = URL.createObjectURL(ms);
 
+      const isLive = fullTrackName.namespace.fields[0].toUtf8().includes('live');
+
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
           reject(new Error('MediaSource initialization timeout'));
@@ -1257,8 +1281,9 @@ function App() {
 
         ms.addEventListener('sourceopen', async () => {
           try {
+            console.log('[App] isTypeSupported', MediaSource.isTypeSupported(isLive ? MSE_MIME_LIVE : MSE_MIME));
             clearTimeout(timeout);
-            const sb = ms.addSourceBuffer(MSE_MIME);
+            const sb = ms.addSourceBuffer(isLive ? MSE_MIME_LIVE : MSE_MIME);
             sourceBufferRef.current = sb;
 
             sb.addEventListener('updateend', () => {
@@ -1266,13 +1291,49 @@ function App() {
               maybeAppendNext();
             });
 
-            const initData = await requestInitWithMOQ();
-            enqueueAppend(initData);
-            bufferedRangesRef.current.add(0);
-
             setRequestState((prev) => ({ ...prev, isLoading: false }));
 
             resolve();
+
+            if (isLive) {
+              console.log('[App] Live track detected');
+              (async () => {
+                const initData = getLiveTrackInitData(true);
+                enqueueAppend(initData);
+
+                await subscribeToTrack(fullTrackName, (payload) => {
+                  enqueueAppend(payload);
+                  if (sb.buffered.length > 0) {
+                    const diff = sb.buffered.end(sb.buffered.length - 1) - sb.buffered.start(sb.buffered.length - 1);
+                    if (videoRef.current!.currentTime === 0 && diff > 1) {
+                      videoRef.current!.currentTime = sb.buffered.end(sb.buffered.length - 1); // Jump to near-live
+                    }
+                  }
+
+                });
+              })();
+
+
+              (async () => {
+                let audioTrackName = FullTrackName.tryNew(
+                  fullTrackName.namespace,
+                  'audio'
+                );
+                // const initData = getLiveTrackInitData(false);
+                // enqueueAppend(initData);
+                await subscribeToTrack(audioTrackName, (payload) => {
+                  enqueueAppend(payload);
+                });
+              })();
+
+
+              return;
+            }
+
+            const initData = await requestInitWithMOQ(fullTrackName!);
+            enqueueAppend(initData);
+            bufferedRangesRef.current.add(0);
+
 
             // Start the streaming loop in the background
             (async () => {
@@ -1326,6 +1387,7 @@ function App() {
 
                     try {
                       await fetchRangeStreamingWithMOQ(
+                        fullTrackName,
                         targetGroup,
                         0,
                         endGroup,
@@ -1428,7 +1490,7 @@ function App() {
         // Advance nextGroup immediately to avoid the streaming loop fetching overlapping ranges
         nextGroupRef.current = Math.max(nextGroupRef.current, endGroup + 1)
 
-        const fragmentData = await requestFragmentRangeBodyWithMOQ({
+        const fragmentData = await requestFragmentRangeBodyWithMOQ(mainTrackName!, {
           startGroupId: startGroup,
           startObjectId: 0,
           endGroupId: endGroup,
@@ -1595,7 +1657,7 @@ function App() {
             </div>
 
             <div className="mp4-requester-content">
-              <h1 className="mp4-requester-title">SyncPlay: Synchronized VoD with MOQ</h1>
+              <h1 className="mp4-requester-title">MOQ-n-Roll: Live Sports Watch Parties</h1>
 
               {/* WebTransport Warning */}
               {!isWebTransportSupported && (
@@ -1621,7 +1683,7 @@ function App() {
       ) : (
         <div className="room-page-container">
           {/* Header Bar - Shows on hover */}
-          <div 
+          <div
             className={`room-header-bar ${isHeaderHovered ? 'header-visible' : 'header-hidden'}`}
             onMouseEnter={() => setIsHeaderHovered(true)}
             onMouseLeave={() => setIsHeaderHovered(false)}
@@ -1685,7 +1747,7 @@ function App() {
 
           {/* Header Indicator - only icon is hoverable */}
           {!isHeaderHovered && (
-            <div 
+            <div
               className="header-indicator"
               onMouseEnter={() => setIsHeaderHovered(true)}
             >
@@ -1699,8 +1761,8 @@ function App() {
             <div className="camera-boxes-row">
               {/* Self (You) - First */}
               {participants.filter(p => p.isLocal).map((localUser, index) => (
-                <div 
-                  key={localUser.id} 
+                <div
+                  key={localUser.id}
                   className="camera-box camera-box-self"
                 >
                   <div className={`camera-video-area ${isCameraOn ? '' : ''}`}>
@@ -1871,14 +1933,14 @@ function App() {
             {/* Chat Panel - Right Side */}
             {isChatOpen && (
               <div className="chat-panel">
-                <button 
+                <button
                   className="chat-close-btn"
                   onClick={() => setIsChatOpen(false)}
                   title="Close chat"
                 >
                   ✕
                 </button>
-                <Chat 
+                <Chat
                   messages={chatHistory}
                   onSendMessage={handleSendMessage}
                   currentUserName={roomState?.users.find(u => u.id === roomState.userId)?.name}
@@ -1896,11 +1958,11 @@ function App() {
             >
               {isMicOn ? (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
+                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z" />
                 </svg>
               ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/>
+                  <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z" />
                 </svg>
               )}
             </button>
@@ -1911,11 +1973,11 @@ function App() {
             >
               {isCameraOn ? (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z" />
                 </svg>
               ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z"/>
+                  <path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z" />
                 </svg>
               )}
             </button>
@@ -1925,7 +1987,7 @@ function App() {
               title="Leave"
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/>
+                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z" />
               </svg>
             </button>
             {/* Chat Toggle - on the right */}
@@ -1935,7 +1997,7 @@ function App() {
               title={isChatOpen ? "Close chat" : "Open chat"}
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/>
+                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z" />
               </svg>
             </button>
           </div>

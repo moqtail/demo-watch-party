@@ -41,11 +41,7 @@ pub async fn run_moq_publisher(
     let endpoint = env::var("RELAY_URL").expect("RELAY_URL must be set in .env");
     let validate_cert = true;
     let c = ClientConfig::builder().with_bind_default();
-    let config = if validate_cert {
-        c.with_no_cert_validation().build()
-    } else {
-        c.with_native_certs().build()
-    };
+    let config = c.with_native_certs().build();
     let connection = Arc::new(
         Endpoint::client(config)
             .unwrap()
@@ -85,7 +81,7 @@ pub async fn run_moq_publisher(
         ));
     }
     // Announce namespace (only the namespace prefix, not the track name)
-    let my_namespace = Tuple::from_utf8_path("moqtail");
+    let my_namespace = Tuple::from_utf8_path("moqtail-watch-party-on-demand");
     let request_id = 0;
     let announce = PublishNamespace::new(request_id, my_namespace, &[]);
     control_stream_handler.send_impl(&announce).await.unwrap();
