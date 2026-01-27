@@ -15,6 +15,7 @@
  */
 
 import { useState, useRef, useEffect } from 'react'
+import { MessageSquare, Send, Smile } from 'lucide-react'
 
 interface ChatMessage {
   sender: string
@@ -98,7 +99,7 @@ function Chat({ messages, onSendMessage, currentUserName = 'You' }: ChatProps) {
       {/* Chat Header */}
       <div className="chat-header">
         <div className="chat-header-left">
-          <span className="chat-icon">💬</span>
+          <MessageSquare size={20} className="chat-icon" />
           <h3 className="chat-title">Chat</h3>
         </div>
       </div>
@@ -182,13 +183,11 @@ function Chat({ messages, onSendMessage, currentUserName = 'You' }: ChatProps) {
               className="emoji-toggle-btn"
               title="Add emoji"
             >
-              😊
+              <Smile size={18} />
             </button>
           </div>
           <button onClick={handleSend} className="chat-send-btn" title="Send message">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-            </svg>
+            <Send size={18} />
           </button>
         </div>
       </div>
