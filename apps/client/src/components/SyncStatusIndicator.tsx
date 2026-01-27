@@ -5,7 +5,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ * http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -24,8 +24,16 @@ interface SyncStatusIndicatorProps {
   totalUsers: number;
   syncDelta?: number; // For followers - difference from leader in seconds
   isConnected: boolean;
-  deltaThreshold?: number; // For followers - threshold in seconds
-  onDeltaThresholdChange?: (newThresholdMs: number) => void;
+  
+  skipThreshold?: number;
+  onSkipThresholdChange?: (val: number) => void;
+  
+  deadzone?: number;
+  onDeadzoneChange?: (val: number) => void;
+  
+  pacingRate?: number;
+  onPacingRateChange?: (val: number) => void;
+
   minDriftMs?: number; // Minimum allowed drift in milliseconds
   maxDriftMs?: number; // Maximum allowed drift in milliseconds
 }
@@ -37,15 +45,19 @@ export function SyncStatusIndicator({
   totalUsers,
   syncDelta,
   isConnected,
-  deltaThreshold,
-  onDeltaThresholdChange,
-  minDriftMs = 200,
-  maxDriftMs = 3000,
+  
+  skipThreshold = 0.5,
+  onSkipThresholdChange,
+  deadzone = 0.05,
+  onDeadzoneChange,
+  pacingRate = 0.2,
+  onPacingRateChange,
+
+  minDriftMs = 10,
+  maxDriftMs = 5000,
 }: SyncStatusIndicatorProps) {
   const [showSettings, setShowSettings] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
-
-  const threshold = deltaThreshold ?? 0.5;
 
   // Close settings when clicking outside
   useEffect(() => {
@@ -64,36 +76,27 @@ export function SyncStatusIndicator({
     };
   }, [showSettings]);
 
-  const getSyncStatusText = () => {
-    if (!isConnected) return '🔴 Disconnected';
+  // Determine status based on the 3 zones
+  const getSyncStatusInfo = () => {
+    if (!isConnected) return { text: '🔴 Disconnected', color: '#dc3545' };
+    if (role === 'leader') return { text: '✓ Broadcasting', color: '#577B9F' };
+    if (syncDelta === undefined) return { text: '⏳ Waiting...', color: '#6c757d' };
 
-    if (role === 'leader') {
-      return '✓ Broadcasting';
-    } else {
-      if (syncDelta === undefined) return '⏳ Waiting for sync...';
-      if (Math.abs(syncDelta) < threshold) return '✓ In Sync';
-      return '❌ Out of Sync';
+    const absDelta = Math.abs(syncDelta);
+
+    // Zone 1: Stay (Perfect)
+    if (absDelta <= deadzone) {
+      return { text: '✓ Perfect Sync', color: '#28a745' }; // Green
     }
-  };
-
-  const getSyncStatusColor = () => {
-    if (!isConnected) return '#dc3545';
-
-    if (role === 'leader') {
-      return '#577B9F';
-    } else {
-      if (syncDelta === undefined) return '#6c757d';
-      if (Math.abs(syncDelta) < threshold) return '#28a745';
-      return '#dc3545';
+    // Zone 2: Pace (Catching up)
+    if (absDelta <= skipThreshold) {
+      return { text: '⚠ Pacing', color: '#fd7e14' }; // Orange
     }
+    // Zone 3: Skip (Drifted too far)
+    return { text: '❌ Out of Sync', color: '#dc3545' }; // Red
   };
 
-  const handleAdjustThreshold = (increment: number) => {
-    if (!onDeltaThresholdChange) return;
-    const currentMs = threshold * 1000;
-    const newMs = Math.max(minDriftMs, Math.min(maxDriftMs, currentMs + increment));
-    onDeltaThresholdChange(newMs);
-  };
+  const { text: statusText, color: statusColor } = getSyncStatusInfo();
 
   return (
     <div
@@ -129,19 +132,21 @@ export function SyncStatusIndicator({
           padding: '10px 12px',
           backgroundColor: '#f8f9fa',
           borderRadius: '6px',
-          borderLeft: `4px solid ${getSyncStatusColor()}`,
+          borderLeft: `4px solid ${statusColor}`,
           position: 'relative',
         }}
       >
-        <span style={{ fontWeight: '600', color: '#212529' }}>Sync Status:</span>
-        <span style={{ color: getSyncStatusColor(), fontWeight: '600' }}>
-          {getSyncStatusText()}
+        <span style={{ fontWeight: '600', color: '#212529' }}>Status:</span>
+        <span style={{ color: statusColor, fontWeight: '600' }}>
+          {statusText}
         </span>
         {role === 'follower' && syncDelta !== undefined && (
-          <span style={{ fontSize: '12px', color: '#6c757d', marginLeft: '8px' }}>
+          <span style={{ fontSize: '12px', color: '#6c757d', marginLeft: '8px', fontFamily: 'monospace' }}>
             {syncDelta > 0 ? '+' : ''}{(syncDelta * 1000).toFixed(0)}ms
           </span>
         )}
+        
+        {/* Settings Toggle Button */}
         {role === 'follower' && (
           <div ref={settingsRef} style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
             <button
@@ -154,12 +159,16 @@ export function SyncStatusIndicator({
                 padding: '4px',
                 display: 'flex',
                 alignItems: 'center',
-                color: '#495057',
+                color: showSettings ? '#212529' : '#495057',
+                transform: showSettings ? 'rotate(90deg)' : 'none',
+                transition: 'transform 0.2s'
               }}
               title="Adjust sync settings"
             >
               ⚙️
             </button>
+
+            {/* Settings Popover */}
             {showSettings && (
               <div
                 style={{
@@ -167,61 +176,83 @@ export function SyncStatusIndicator({
                   top: '100%',
                   right: '0',
                   marginTop: '6px',
-                  padding: '12px',
+                  padding: '16px',
                   backgroundColor: 'white',
                   borderRadius: '8px',
                   border: '1px solid #dee2e6',
-                  boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+                  boxShadow: '0 4px 15px rgba(0,0,0,0.15)',
                   zIndex: 1000,
-                  width: '180px',
+                  width: '260px',
                   display: 'flex',
                   flexDirection: 'column',
-                  alignItems: 'center'
+                  gap: '16px',
+                  textAlign: 'left'
                 }}
               >
-                <div style={{ marginBottom: '8px', fontSize: '12px', fontWeight: '600', color: '#495057' }}>
-                  Max Allowed Drift
+                <div style={{ borderBottom: '1px solid #eee', paddingBottom: '8px', marginBottom: '4px' }}>
+                  <span style={{ fontSize: '14px', fontWeight: 'bold', color: '#212529' }}>Sync Configuration</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
-                  <button
-                    onClick={() => handleAdjustThreshold(-100)}
-                    disabled={threshold * 1000 <= minDriftMs}
-                    style={{
-                      padding: '4px 10px',
-                      fontSize: '14px',
-                      fontWeight: 'bold',
-                      backgroundColor: threshold * 1000 <= minDriftMs ? '#e9ecef' : '#577B9F',
-                      color: threshold * 1000 <= minDriftMs ? '#6c757d' : 'white',
-                      border: 'none',
-                      borderRadius: '4px',
-                      cursor: threshold * 1000 <= minDriftMs ? 'not-allowed' : 'pointer',
-                    }}
-                  >
-                    −
-                  </button>
-                  <span style={{ fontSize: '14px', fontWeight: '600', minWidth: '60px', textAlign: 'center', color: '#495057' }}>
-                    {(threshold * 1000).toFixed(0)}ms
-                  </span>
-                  <button
-                    onClick={() => handleAdjustThreshold(100)}
-                    disabled={threshold * 1000 >= maxDriftMs}
-                    style={{
-                      padding: '4px 10px',
-                      fontSize: '14px',
-                      fontWeight: 'bold',
-                      backgroundColor: threshold * 1000 >= maxDriftMs ? '#e9ecef' : '#577B9F',
-                      color: threshold * 1000 >= maxDriftMs ? '#6c757d' : 'white',
-                      border: 'none',
-                      borderRadius: '4px',
-                      cursor: threshold * 1000 >= maxDriftMs ? 'not-allowed' : 'pointer',
-                    }}
-                  >
-                    +
-                  </button>
+
+                {/* 1. Deadzone Setting */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Stable Zone (Synced)</span>
+                    <span style={{ color: '#577B9F' }}>{(deadzone * 1000).toFixed(0)}ms</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="500"
+                    step="10"
+                    value={deadzone * 1000}
+                    onChange={(e) => onDeadzoneChange?.(parseInt(e.target.value) / 1000)}
+                    style={{ width: '100%', cursor: 'pointer' }}
+                  />
+                  <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
+                    Drift below this value is ignored.
+                  </div>
                 </div>
-                <div style={{ marginTop: '6px', fontSize: '10px', color: '#6c757d', textAlign: 'center' }}>
-                  {minDriftMs}ms - {maxDriftMs}ms
+
+                {/* 2. Skip Threshold Setting */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Force Jump Threshold</span>
+                    <span style={{ color: '#577B9F' }}>{(skipThreshold * 1000).toFixed(0)}ms</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={500}
+                    max={2000}
+                    step="50"
+                    value={skipThreshold * 1000}
+                    onChange={(e) => onSkipThresholdChange?.(parseInt(e.target.value) / 1000)}
+                    style={{ width: '100%', cursor: 'pointer' }}
+                  />
+                  <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
+                    Force jump if drift exceeds this value.
+                  </div>
                 </div>
+
+                {/* 3. Pacing Rate Setting */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Speed Adjustment Rate</span>
+                    <span style={{ color: '#577B9F' }}>±{(pacingRate * 100).toFixed(0)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="50"
+                    step="5"
+                    value={pacingRate * 100}
+                    onChange={(e) => onPacingRateChange?.(parseInt(e.target.value) / 100)}
+                    style={{ width: '100%', cursor: 'pointer' }}
+                  />
+                  <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
+                    Adjust playback speed rate (speed up or slow down) to sync with the leader.
+                  </div>
+                </div>
+
               </div>
             )}
           </div>
@@ -240,7 +271,11 @@ export function SyncStatusIndicator({
             color: '#856404',
           }}
         >
-          ℹ️ Playback is controlled by the leader. Your controls are disabled.
+          ℹ️ Playback controlled by leader. 
+          {Math.abs(syncDelta || 0) > deadzone && Math.abs(syncDelta || 0) < skipThreshold 
+            ? <span> <strong>Adjusting speed</strong> to sync...</span>
+            : <span> Controls disabled.</span>
+          }
         </div>
       )}
     </div>
