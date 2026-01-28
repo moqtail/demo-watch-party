@@ -1818,7 +1818,7 @@ function App() {
             </div>
 
             <div className="mp4-requester-content">
-              <h1 className="mp4-requester-title">MOQ-n-Roll: Live Sports Watch Parties</h1>
+              <h1 className="mp4-requester-title">MOQ-n-Roll:<br/>Live Sports Watch Parties</h1>
 
               {/* WebTransport Warning */}
               {!isWebTransportSupported && (

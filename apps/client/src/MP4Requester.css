@@ -29,6 +29,14 @@
   margin: 0 auto;
 }
 
+@media (max-width: 600px) {
+  .mp4-requester-lobby {
+    flex-direction: column;
+    padding: 2rem;
+    gap: 2rem;
+  }
+}
+
 .mp4-requester-content {
   max-width: 360px;
   width: 100%;
