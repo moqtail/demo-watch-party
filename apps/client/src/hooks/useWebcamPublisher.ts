@@ -47,6 +47,10 @@ let currentSession: PublisherSession | null = null;
 // Singleton publisher client (separate from subscriber client)
 let publisherClient: MOQtailClient | null = null;
 
+// Cache for audio track alias - so mic toggle uses same alias
+const audioTrackAliasCache = new Map<string, bigint>();
+let audioNamespacePublished = new Set<string>();
+
 export async function initializePublisherSession(
   moqClient: MOQtailClient,
   roomId: string,
@@ -315,27 +319,44 @@ export async function startAudioPublisher(
   await moqClient.startDatagrams();
   console.log('[WebcamPublisher] Datagram support enabled for audio');
 
-  // Generate a track alias for datagram-based audio
-  const audioTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 2000);
+  // Use cached track alias or create new one (so mic toggle uses same alias)
+  let audioTrackAlias = audioTrackAliasCache.get(trackPath);
+  const isFirstTime = !audioTrackAlias;
+  if (!audioTrackAlias) {
+    audioTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 2000);
+    audioTrackAliasCache.set(trackPath, audioTrackAlias);
+  }
+  console.log('[WebcamPublisher] Using audio track alias:', audioTrackAlias, isFirstTime ? '(new)' : '(cached)');
 
-  // Register track with relay for datagram publishing
-  moqClient.addOrUpdateTrack({
-    fullTrackName,
-    forwardingPreference: ObjectForwardingPreference.Datagram,
-    trackSource: { live: new LiveTrackSource(new ReadableStream({ start() {} })) },
-    publisherPriority: 128,
-    trackAlias: audioTrackAlias,
-  });
+  // Only register track if first time
+  if (isFirstTime) {
+    moqClient.addOrUpdateTrack({
+      fullTrackName,
+      forwardingPreference: ObjectForwardingPreference.Datagram,
+      trackSource: { live: new LiveTrackSource(new ReadableStream({ start() {} })) },
+      publisherPriority: 128,
+      trackAlias: audioTrackAlias,
+    });
+  }
 
-  try {
-    const publishResult = await moqClient.publishNamespace(fullTrackName.namespace);
-    if (publishResult instanceof PublishNamespaceError) {
-      console.warn('[WebcamPublisher] PublishNamespace error:', publishResult);
-    } else {
-      console.log('[WebcamPublisher] Audio namespace published successfully (datagrams)');
+  // Only publish namespace if not already published
+  const namespaceKey = fullTrackName.namespace.toString();
+  if (!audioNamespacePublished.has(namespaceKey)) {
+    try {
+      const publishResult = await moqClient.publishNamespace(fullTrackName.namespace);
+      if (publishResult instanceof PublishNamespaceError) {
+        console.warn('[WebcamPublisher] PublishNamespace error:', publishResult);
+      } else {
+        console.log('[WebcamPublisher] Audio namespace published successfully (datagrams)');
+        audioNamespacePublished.add(namespaceKey);
+      }
+    } catch (error) {
+      console.warn('[WebcamPublisher] Audio publishNamespace failed (may already be published):', error);
+      // Mark as published anyway to avoid retrying
+      audioNamespacePublished.add(namespaceKey);
     }
-  } catch (error) {
-    console.warn('[WebcamPublisher] Audio publishNamespace failed (may already be published):', error);
+  } else {
+    console.log('[WebcamPublisher] Audio namespace already published, skipping');
   }
 
   console.log('[WebcamPublisher] Registered audio track for datagrams:', trackPath, 'alias:', audioTrackAlias);

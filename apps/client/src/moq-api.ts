@@ -43,6 +43,72 @@ let moqClient: MOQtailClient | null = null;
 
 const activeSubscriptionIds = new Set<bigint>();
 
+// Global datagram reader - shared across all audio subscriptions
+let globalDatagramReader: ReadableStreamDefaultReader<MoqtObject> | null = null;
+let globalDatagramReaderRunning = false;
+
+// Handler registry: trackName -> handler function
+type DatagramHandler = (moqtObject: MoqtObject) => void;
+const datagramHandlers = new Map<string, DatagramHandler>();
+
+async function ensureGlobalDatagramReader(client: MOQtailClient): Promise<void> {
+  if (globalDatagramReaderRunning) return;
+
+  // Start datagram reception if not already
+  await client.startDatagrams();
+
+
+
+  globalDatagramReader = client.receivedDatagramObjects.getReader();
+  globalDatagramReaderRunning = true;
+
+  console.log('[moq-api] Global datagram reader started');
+
+  // Start reading loop
+  (async () => {
+    try {
+      while (globalDatagramReaderRunning) {
+        const { done, value: moqtObject } = await globalDatagramReader!.read();
+        if (done) break;
+
+        if (!moqtObject || !moqtObject.payload) continue;
+
+        // Route to appropriate handler based on track name
+        const trackName = moqtObject.fullTrackName?.toString() || '';
+
+        // Try exact match first
+        let handler = datagramHandlers.get(trackName);
+
+        // If no exact match, try partial match (track might have different format)
+        if (!handler) {
+          for (const [registeredTrack, h] of datagramHandlers) {
+            if (trackName.includes(registeredTrack) || registeredTrack.includes(trackName)) {
+              handler = h;
+              break;
+            }
+          }
+        }
+
+        if (handler) {
+          handler(moqtObject);
+        } else if (datagramHandlers.size > 0) {
+          // If we have handlers but no match, send to first handler (single audio case)
+          const firstHandler = datagramHandlers.values().next().value;
+          if (firstHandler) firstHandler(moqtObject);
+        }
+      }
+    } catch (err) {
+      if (globalDatagramReaderRunning) {
+        console.error('[moq-api] Global datagram reader error:', err);
+      }
+    } finally {
+      globalDatagramReaderRunning = false;
+      globalDatagramReader = null;
+      console.log('[moq-api] Global datagram reader stopped');
+    }
+  })();
+}
+
 async function getMOQClient(): Promise<MOQtailClient> {
   if (!moqClient) {
     // Check WebTransport support before attempting connection
@@ -546,7 +612,6 @@ export const subscribeToAudioDatagrams = async (
   trackNameStr: string
 ): Promise<() => void> => {
   const client = await getMOQClient();
-  let stop = false;
   let subscriptionRequestId: bigint | undefined;
 
   // Parse track name: "watchparty/room-1/user-x/audio"
@@ -561,20 +626,27 @@ export const subscribeToAudioDatagrams = async (
 
   // Create decoder worker for off-main-thread decoding
   const worker = new DecoderWorker();
-  
+
   // Initialize worker for audio-only mode
-  worker.postMessage({ 
-    type: 'init-audio-only', 
+  worker.postMessage({
+    type: 'init-audio-only',
     decoderConfig: { codec: 'opus', sampleRate: 48000, numberOfChannels: 1 }
   });
 
   // Setup AudioContext with AudioWorklet for smooth playback
   const audioContext = new AudioContext({ sampleRate: 48000 });
+
+  // Resume AudioContext if suspended (required for user gesture)
+  if (audioContext.state === 'suspended') {
+    console.log('[moq-api] AudioContext suspended, resuming...');
+    await audioContext.resume();
+  }
+
   await audioContext.audioWorklet.addModule(PCMPlayerProcessorURL);
   const pcmPlayerNode = new AudioWorkletNode(audioContext, 'pcm-player-processor');
   pcmPlayerNode.connect(audioContext.destination);
-  
-  console.log('[moq-api] PCM Player AudioWorklet initialized');
+
+  console.log('[moq-api] PCM Player AudioWorklet initialized, state:', audioContext.state);
 
   // Handle decoded audio from worker
   worker.onmessage = (event) => {
@@ -584,10 +656,37 @@ export const subscribeToAudioDatagrams = async (
     }
   };
 
+  let datagramCount = 0;
+
+  // Register handler for this track's datagrams
+  const handler: DatagramHandler = (moqtObject: MoqtObject) => {
+    datagramCount++;
+
+    const currentObjectId = Number(moqtObject.objectId ?? 0);
+    if (datagramCount <= 10 || datagramCount % 100 === 0) {
+      const firstBytes = Array.from(moqtObject.payload!.slice(0, 16)).map((b: number) => b.toString(16).padStart(2, '0')).join(' ');
+      console.log(`[moq-api] Audio datagram #${datagramCount}, objId=${currentObjectId}, bytes:${firstBytes}`);
+    }
+
+    // Send to worker for decoding (off main thread!)
+    const payloadCopy = new Uint8Array(moqtObject.payload!);
+
+    worker.postMessage({
+      type: 'moq-audio',
+      payload: { payload: payloadCopy },
+      extensions: moqtObject.extensionHeaders,
+      serverTimestamp: performance.now(),
+    }, [payloadCopy.buffer]);
+  };
+
   try {
-    // Enable datagram reception
-    await client.startDatagrams();
-    console.log('[moq-api] Datagram reception enabled');
+    // Register handler FIRST (before subscribe) so we don't miss any datagrams
+    datagramHandlers.set(trackNameStr, handler);
+    console.log(`[moq-api] Registered datagram handler for: ${trackNameStr}`);
+    console.log(`[moq-api] Active handlers: ${Array.from(datagramHandlers.keys()).join(', ')}`);
+
+    // Ensure global datagram reader is running
+    await ensureGlobalDatagramReader(client);
 
     // Subscribe to the audio track (tells relay we want this track)
     const res = await client.subscribe({
@@ -599,94 +698,27 @@ export const subscribeToAudioDatagrams = async (
     });
 
     if (res instanceof SubscribeError) {
+      datagramHandlers.delete(trackNameStr);
       throw new Error(`Audio Subscribe refused: ${res}`);
     }
 
     subscriptionRequestId = res.requestId;
     activeSubscriptionIds.add(subscriptionRequestId);
-
-    // Use parsed datagram stream - relay now sends full MOQT datagrams
-    const datagramReader = client.receivedDatagramObjects.getReader();
-
-    let datagramCount = 0;
-    let lastObjectId = -1;
-    let lostCount = 0;
-    let outOfOrderCount = 0;
-
-    console.log('[moq-api] Audio datagram reader started, waiting for datagrams...');
-    console.log('[moq-api] Subscribed to track:', fullTrackName);
-
-    (async () => {
-      try {
-        while (!stop) {
-          const { done, value: moqtObject } = await datagramReader.read();
-          if (done) break;
-
-          if (!moqtObject || !moqtObject.payload) continue;
-
-          // Check if this datagram is for our subscribed track
-          const receivedTrack = moqtObject.fullTrackName?.toString() || 'unknown';
-          
-          datagramCount++;
-          
-          /*
-          // Track packet loss using object_id
-          const currentObjectId = Number(moqtObject.objectId ?? 0);
-          if (lastObjectId >= 0) {
-            const expectedId = lastObjectId + 1;
-            if (currentObjectId > expectedId) {
-              const missed = currentObjectId - expectedId;
-              lostCount += missed;
-              console.warn(`[moq-api] LOSS: Expected object_id ${expectedId}, got ${currentObjectId}. Missed ${missed} packets. Total lost: ${lostCount}`);
-            } else if (currentObjectId < lastObjectId) {
-              outOfOrderCount++;
-              console.warn(`[moq-api] OUT OF ORDER: Got ${currentObjectId} after ${lastObjectId}`);
-            }
-          }
-          lastObjectId = currentObjectId;
-          
-
-          // Debug logging with byte details for first 10 datagrams
-          if (datagramCount <= 10) {
-            const firstBytes = Array.from(moqtObject.payload.slice(0, 16)).map((b: number) => b.toString(16).padStart(2, '0')).join(' ');
-            console.log(`[moq-api] RECV Audio #${datagramCount}, objId=${currentObjectId}, track=${receivedTrack}, size=${moqtObject.payload.length}, bytes: ${firstBytes}`);
-          } else if (datagramCount % 100 === 0) {
-            const lossRate = datagramCount > 0 ? ((lostCount / (datagramCount + lostCount)) * 100).toFixed(2) : '0';
-            console.log(`[moq-api] Audio #${datagramCount}, objId=${currentObjectId}, track=${receivedTrack}, lost=${lostCount} (${lossRate}%), outOfOrder=${outOfOrderCount}`);
-          }
-*/
-          const currentObjectId = Number(moqtObject.objectId ?? 0);
-          const firstBytes = Array.from(moqtObject.payload.slice(0, 16)).map((b: number) => b.toString(16).padStart(2, '0')).join(' ');          
-          console.log(`[moq-api] Audio datagram #objId=${currentObjectId},bytes:${firstBytes}`);
-
-          // Send to worker for decoding (off main thread!)
-          // Create a copy of the payload to transfer
-          const payloadCopy = new Uint8Array(moqtObject.payload);
-          
-          worker.postMessage({
-            type: 'moq-audio',
-            payload: { payload: payloadCopy },
-            extensions: moqtObject.extensionHeaders,
-            serverTimestamp: performance.now(),
-          }, [payloadCopy.buffer]); // Transfer the buffer for efficiency
-        }
-      } catch (err) {
-        if (!stop) {
-          console.error('[moq-api] Error reading audio datagram stream:', err);
-        }
-      } finally {
-        datagramReader.releaseLock();
-        pcmPlayerNode.disconnect();
-        worker.terminate();
-        if (audioContext.state !== 'closed') audioContext.close();
-      }
-    })();
+    console.log(`[moq-api] Audio subscription active, requestId: ${subscriptionRequestId}`);
 
     // Return cleanup function
     return () => {
-      stop = true;
+      console.log(`[moq-api] Cleaning up audio subscription for: ${trackNameStr}`);
+
+      // Remove handler first
+      datagramHandlers.delete(trackNameStr);
+
+      // Cleanup audio resources
       pcmPlayerNode.disconnect();
       worker.terminate();
+      if (audioContext.state !== 'closed') audioContext.close();
+
+      // Unsubscribe
       if (subscriptionRequestId !== undefined) {
         console.log(`[moq-api] Unsubscribing from audio ID ${subscriptionRequestId}`);
         activeSubscriptionIds.delete(subscriptionRequestId);
@@ -698,6 +730,7 @@ export const subscribeToAudioDatagrams = async (
 
   } catch (e) {
     console.error('[moq-api] Audio datagram subscribe failed:', e);
+    datagramHandlers.delete(trackNameStr);
     worker.terminate();
     if (audioContext.state !== 'closed') audioContext.close();
     throw e;
@@ -712,7 +745,7 @@ export const disconnectMOQ = async (): Promise<void> => {
   }
 };
 
-export const getLiveTrackInitData = (isVideo: boolean): Uint8Array<ArrayBufferLike> => {
+export const getLiveTrackInitData = (): Uint8Array<ArrayBufferLike> => {
   const init_data = 'AAAAHGZ0eXBpc282AAACAGlzbzZjbWZjbXA0MQAABSdtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAAAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACJ3RyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAFAAAAAtAAAAAAADBlZHRzAAAAKGVsc3QAAAAAAAAAAgAAAFD/////AAEAAAAAAAAAAAAAAAEAAAAAAZNtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAV+QAAAAAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFuZGxlcgAAAAE+bWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAA/nN0YmwAAACyc3RzZAAAAAAAAAABAAAAomF2YzEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAFAALQAEgAAABIAAAAAAAAAAEVTGF2YzYyLjExLjEwMCBsaWJ4MjY0AAAAAAAAAAAAAAAY//8AAAA4YXZjQwFCwB7/4QAhZ0LAHtsBQBboQAAAAwBAAAAMuJAAPQkAB6E4qKAeLF3AAQAEaMqMsgAAABRidHJ0AAHoSAAehIAAHoSAAAAAEHN0dHMAAAAAAAAAAAAAABBzdHNjAAAAAAAAAAAAAAAUc3RzegAAAAAAAAAAAAAAAAAAABBzdGNvAAAAAAAAAAAAAAHjdHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAABAQAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAAAAAABAAAAQAAAAABW21kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAu4AAAAAAVcQAAAAAAC1oZGxyAAAAAAAAAABzb3VuAAAAAAAAAAAAAAAAU291bmRIYW5kbGVyAAAAAQZtaW5mAAAAEHNtaGQAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAMpzdGJsAAAAfnN0c2QAAAAAAAAAAQAAAG5tcDRhAAAAAAAAAAEAAAAAAAAAAAACABAAAAAAu4AAAAAAADZlc2RzAAAAAAOAgIAlAAIABICAgBdAFQAAAAAB9AAAAfQABYCAgAURkFblAAaAgIABAgAAABRidHJ0AAAAAAAB9AAAAfQAAAAAEHN0dHMAAAAAAAAAAAAAABBzdHNjAAAAAAAAAAAAAAAUc3RzegAAAAAAAAAAAAAAAAAAABBzdGNvAAAAAAAAAAAAAABIbXZleAAAACB0cmV4AAAAAAAAAAEAAAABAAAAAAAAAAAAAAAAAAAAIHRyZXgAAAAAAAAAAgAAAAEAAAAAAAAAAAAAAAAAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYyLjMuMTAw';
   const segment_buffer = new Uint8Array(
     atob(init_data)

@@ -356,7 +356,10 @@ function App() {
 
   const handleRemoteSubscription = useCallback(async (userId: string, trackName: string, canvas: HTMLCanvasElement) => {
 
-    if (subscriptionsRef.current.has(userId)) return;
+    if (subscriptionsRef.current.has(userId)) {
+      console.log(`[App] Already subscribed to ${userId}, skipping`);
+      return;
+    }
 
     try {
       console.log(`[App] Starting subscription for user ${userId} on track ${trackName}`);
@@ -366,6 +369,7 @@ function App() {
       const cleanup = await subscribeToPeer(trackName, canvas);
       // Store cleanup
       subscriptionCleanupsRef.current[userId] = cleanup;
+      console.log(`[App] Subscription successful for ${userId}`);
 
     } catch (err) {
       console.error(`[App] Failed to subscribe to ${userId}:`, err);
@@ -1111,10 +1115,14 @@ function App() {
       } else {
         // Start camera - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
-
+         
         // Get video stream (keep audio if already active)
+        // Check if we have live video tracks (not just existing but stopped/ended ones)
         let stream = localStreamRef.current
-        if (!stream || stream.getVideoTracks().length === 0 || stream.getVideoTracks()[0].readyState === 'ended') {
+        const hasLiveVideoTrack = stream?.getVideoTracks().some(t => t.readyState === 'live')
+        
+        if (!stream || !hasLiveVideoTrack) {
+          console.log('[App] Getting fresh video stream (no live video tracks)')
           stream = await getUserMediaStream(true, isMicOn)
           localStreamRef.current = stream
         }
@@ -1169,8 +1177,12 @@ function App() {
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
 
         // Get audio stream (keep video if already active)
+        // Check if we have live audio tracks (not just existing but stopped/ended ones)
         let stream = localStreamRef.current
-        if (!stream || stream.getAudioTracks().length === 0) {
+        const hasLiveAudioTrack = stream?.getAudioTracks().some(t => t.readyState === 'live')
+        
+        if (!stream || !hasLiveAudioTrack) {
+          console.log('[App] Getting fresh audio stream (no live audio tracks)')
           stream = await getUserMediaStream(isCameraOn, true)
           localStreamRef.current = stream
 
@@ -1462,8 +1474,6 @@ function App() {
                   fullTrackName.namespace,
                   'audio'
                 );
-                // const initData = getLiveTrackInitData(false);
-                // enqueueAppend(initData);
                 await subscribeToTrack(audioTrackName, (payload) => {
                   enqueueAppend(payload);
                 });
