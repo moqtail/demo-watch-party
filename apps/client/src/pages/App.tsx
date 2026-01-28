@@ -1474,8 +1474,6 @@ function App() {
                   fullTrackName.namespace,
                   'audio'
                 );
-                // const initData = getLiveTrackInitData(false);
-                // enqueueAppend(initData);
                 await subscribeToTrack(audioTrackName, (payload) => {
                   enqueueAppend(payload);
                 });
