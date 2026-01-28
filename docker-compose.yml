@@ -35,8 +35,7 @@ services:
       - relay
     restart: unless-stopped
     volumes:
-#      - /root/tjoji:/root/tjoji:ro
-      - ./test-src:/root/tjoji:ro
+      - /root/tjoji:/root/tjoji:ro
     environment:
       RELAY_URL: "https://relay:4433"
       STREAM_NAME: "moqtail-watch-party-live/video"

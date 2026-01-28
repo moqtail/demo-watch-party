@@ -1,9 +1,0 @@
-target
-.git
-.gitignore
-*.md
-.env*
-.vscode
-.idea
-*.log
-# Keep entrypoint.sh and Dockerfile context
