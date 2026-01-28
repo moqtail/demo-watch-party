@@ -147,16 +147,24 @@ export function getActiveMoqClient(): MOQtailClient | null {
 }
 
 export async function fetchRangeStreamingWithMOQ(
+  fullTrackName: FullTrackName,
   startGroupId: number,
   startObjectId: number,
   endGroupId: number,
   endObjectId: number,
   onChunk: (payload: Uint8Array, loc: { group: number; object: number }) => void,
 ): Promise<void> {
+  console.log('[moq-api] Streaming MOQ fetch request:', {
+    fullTrackName,
+    startGroupId,
+    startObjectId,
+    endGroupId,
+    endObjectId,
+  });
   const client = await getMOQClient();
 
-  const namespace = Tuple.fromUtf8Path("moqtail");
-  const fullTrackName = FullTrackName.tryNew(namespace, "demo");
+  // const namespace = Tuple.fromUtf8Path("moqtail");
+  // const fullTrackName = FullTrackName.tryNew(namespace, "demo");
   const startLocation = new Location(
     BigInt(startGroupId),
     BigInt(startObjectId),
@@ -277,11 +285,9 @@ async function fetchRangeBytesWithMOQ(
   return combined;
 }
 
-export const requestInitWithMOQ = async (): Promise<Uint8Array> => {
+export const requestInitWithMOQ = async (fullTrackName: FullTrackName): Promise<Uint8Array> => {
+  console.log('[moq-api] Requesting MOQ init segment for', fullTrackName);
   try {
-    const namespace = Tuple.fromUtf8Path("moqtail");
-    const fullTrackName = FullTrackName.tryNew(namespace, "demo");
-
     const initStart = new Location(0n, 0n);
     const initEnd = new Location(0n, 0n);
 
@@ -302,9 +308,12 @@ export const requestInitWithMOQ = async (): Promise<Uint8Array> => {
 };
 
 export const requestFragmentRangeBodyWithMOQ = async (
+  fullTrackName: FullTrackName,
   range: FragmentRange,
 ): Promise<Uint8Array> => {
   const { startGroupId, startObjectId, endGroupId, endObjectId } = range;
+
+  console.log('[moq-api] Requesting MOQ fragment body for range:', range);
 
   if (
     startGroupId > endGroupId ||
@@ -316,9 +325,6 @@ export const requestFragmentRangeBodyWithMOQ = async (
   console.warn('[moq-api] Requesting MOQ fragment body for range:', range);
 
   try {
-    const namespace = Tuple.fromUtf8Path("moqtail");
-    const fullTrackName = FullTrackName.tryNew(namespace, "demo");
-
     const startLocation = new Location(
       BigInt(startGroupId),
       BigInt(startObjectId),
@@ -345,6 +351,7 @@ export const requestFragmentRangeBodyWithMOQ = async (
 };
 
 export const unsubscribeAll = async (): Promise<void> => {
+  console.log('[moq-api] Unsubscribe all called');
   if (!moqClient) return;
 
   console.log(`[moq-api] Unsubscribing from all ${activeSubscriptionIds.size} active tracks...`);
@@ -362,34 +369,36 @@ export const unsubscribeAll = async (): Promise<void> => {
   console.log('[moq-api] All subscriptions cleared.');
 };
 
-export const subscribeToDemo = async (): Promise<void> => {
+export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: ((data: Uint8Array<ArrayBufferLike>) => void) | undefined = undefined): Promise<void> => {
+  console.log('[moq-api] Subscribing to demo track:', fullTrackName);
   const client = await getMOQClient();
   try {
-    const namespace = Tuple.fromUtf8Path("moqtail");
-    const fullTrackName = FullTrackName.tryNew(namespace, "demo");
-    //console.log('[moq-api] Subscribing to', fullTrackName.toString());
-
     const res = await client.subscribe({
       fullTrackName,
       priority: 1,
       groupOrder: GroupOrder.Original,
-      forward: false,
+      forward: callback !== undefined,
       filterType: FilterType.LatestObject,
     });
 
     if (res instanceof SubscribeError) {
-      //console.error('[moq-api] Subscribe refused:', res);
-      alert('Subscribe refused: ' + JSON.stringify(res));
+      console.error('[moq-api] Subscribe refused:', JSON.stringify(res.errorReason));
+      // alert('Subscribe refused: ' + JSON.stringify(res.errorReason));
       return;
     }
 
-    //console.log('[moq-api] Subscribe successful, reading stream...');
+    console.log('[moq-api] Subscribe successful, reading stream...');
     const reader = res.stream.getReader();
 
     (async () => {
       try {
         while (true) {
-          const { done } = await reader.read();
+          // console.log('[moq-api] Waiting for subscribed object...');
+          const { value, done } = await reader.read();
+          if (value && value.payload && callback) {
+            // console.log('[moq-api] Received subscribed object, size:', value.payload.byteLength);
+            callback(value.payload);
+          }
           if (done) {
             //console.log('[moq-api] Subscription stream completed');
             break;
@@ -420,6 +429,8 @@ export const subscribeToPeer = async (
   const parts = trackNameStr.split('/');
   const trackName = parts.pop() || '';
   const namespaceStr = parts.join('/');
+
+  console.log('[moq-api] Subscribing to peer track:', trackNameStr, trackName, namespaceStr);
 
   const namespace = Tuple.fromUtf8Path(namespaceStr);
   const fullTrackName = FullTrackName.tryNew(namespace, trackName);
@@ -545,7 +556,7 @@ export const subscribeToChat = async (
   const namespace = Tuple.fromUtf8Path(namespaceStr);
   const fullTrackName = FullTrackName.tryNew(namespace, trackName);
 
-  console.log('[moq-api] Subscribing to Chat:', fullTrackName.toString());
+  console.log('[moq-api] Subscribing to Chat:', trackNameStr, trackName, namespaceStr);
 
   try {
     const res = await client.subscribe({
@@ -611,7 +622,7 @@ export const subscribeToAudioDatagrams = async (
   const namespace = Tuple.fromUtf8Path(namespaceStr);
   const fullTrackName = FullTrackName.tryNew(namespace, trackName);
 
-  console.log('[moq-api] Subscribing to Audio Datagrams (Worker-based):', fullTrackName.toString());
+  console.log('[moq-api] Subscribing to Audio Datagrams:  (Worker-based):', trackNameStr, trackName, namespaceStr);
 
   // Create decoder worker for off-main-thread decoding
   const worker = new DecoderWorker();
@@ -732,6 +743,16 @@ export const disconnectMOQ = async (): Promise<void> => {
     await moqClient.disconnect();
     moqClient = null;
   }
+};
+
+export const getLiveTrackInitData = (isVideo: boolean): Uint8Array<ArrayBufferLike> => {
+  const init_data = 'AAAAHGZ0eXBpc282AAACAGlzbzZjbWZjbXA0MQAABSdtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAAAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACJ3RyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAFAAAAAtAAAAAAADBlZHRzAAAAKGVsc3QAAAAAAAAAAgAAAFD/////AAEAAAAAAAAAAAAAAAEAAAAAAZNtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAV+QAAAAAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFuZGxlcgAAAAE+bWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAA/nN0YmwAAACyc3RzZAAAAAAAAAABAAAAomF2YzEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAFAALQAEgAAABIAAAAAAAAAAEVTGF2YzYyLjExLjEwMCBsaWJ4MjY0AAAAAAAAAAAAAAAY//8AAAA4YXZjQwFCwB7/4QAhZ0LAHtsBQBboQAAAAwBAAAAMuJAAPQkAB6E4qKAeLF3AAQAEaMqMsgAAABRidHJ0AAHoSAAehIAAHoSAAAAAEHN0dHMAAAAAAAAAAAAAABBzdHNjAAAAAAAAAAAAAAAUc3RzegAAAAAAAAAAAAAAAAAAABBzdGNvAAAAAAAAAAAAAAHjdHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAABAQAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAAAAAABAAAAQAAAAABW21kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAu4AAAAAAVcQAAAAAAC1oZGxyAAAAAAAAAABzb3VuAAAAAAAAAAAAAAAAU291bmRIYW5kbGVyAAAAAQZtaW5mAAAAEHNtaGQAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAMpzdGJsAAAAfnN0c2QAAAAAAAAAAQAAAG5tcDRhAAAAAAAAAAEAAAAAAAAAAAACABAAAAAAu4AAAAAAADZlc2RzAAAAAAOAgIAlAAIABICAgBdAFQAAAAAB9AAAAfQABYCAgAURkFblAAaAgIABAgAAABRidHJ0AAAAAAAB9AAAAfQAAAAAEHN0dHMAAAAAAAAAAAAAABBzdHNjAAAAAAAAAAAAAAAUc3RzegAAAAAAAAAAAAAAAAAAABBzdGNvAAAAAAAAAAAAAABIbXZleAAAACB0cmV4AAAAAAAAAAEAAAABAAAAAAAAAAAAAAAAAAAAIHRyZXgAAAAAAAAAAgAAAAEAAAAAAAAAAAAAAAAAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYyLjMuMTAw';
+  const segment_buffer = new Uint8Array(
+    atob(init_data)
+      .split('')
+      .map(c => c.charCodeAt(0)),
+  );
+  return segment_buffer;
 };
 
 if (typeof window !== 'undefined') {
