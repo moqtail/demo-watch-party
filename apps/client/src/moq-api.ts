@@ -16,6 +16,11 @@
 
 import type { FragmentRange } from './types';
 
+// Vite-compatible worklet URL import
+import PCMPlayerProcessorURL from './workers/pcmPlayerProcessor?url';
+// Vite-compatible worker import
+import DecoderWorker from './workers/decoderWorker?worker';
+
 import {
   MOQtailClient,
   FetchType,
@@ -30,7 +35,6 @@ import {
   ExtensionHeaders,
   ExtensionHeader,
 } from 'moqtail-ts';
-import { createFile, MP4BoxBuffer, type AllRegisteredBoxes } from 'mp4box';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
 const SUPPORTED_VERSIONS = [0xFF00000E]; //constants -> draft 14
@@ -553,43 +557,32 @@ export const subscribeToAudioDatagrams = async (
   const namespace = Tuple.fromUtf8Path(namespaceStr);
   const fullTrackName = FullTrackName.tryNew(namespace, trackName);
 
-  console.log('[moq-api] Subscribing to Audio Datagrams:', trackNameStr, trackName, namespaceStr);
+  console.log('[moq-api] Subscribing to Audio Datagrams:  (Worker-based):', trackNameStr, trackName, namespaceStr);
 
-  // Setup AudioContext for playback
-  const audioContext = new AudioContext({ sampleRate: 48000 });
-  let isDecoderConfigured = false;
-
-  const audioDecoder = new AudioDecoder({
-    output: (audioData: AudioData) => {
-      // Convert AudioData to Float32Array and play via AudioContext
-      const numberOfChannels = audioData.numberOfChannels;
-      const numberOfFrames = audioData.numberOfFrames;
-      const sampleRate = audioData.sampleRate;
-
-      // Create an AudioBuffer
-      const audioBuffer = audioContext.createBuffer(
-        numberOfChannels,
-        numberOfFrames,
-        sampleRate
-      );
-
-      // Copy data from AudioData to AudioBuffer
-      for (let channel = 0; channel < numberOfChannels; channel++) {
-        const channelData = new Float32Array(numberOfFrames);
-        audioData.copyTo(channelData, { planeIndex: channel, format: 'f32-planar' });
-        audioBuffer.copyToChannel(channelData, channel);
-      }
-
-      // Play the buffer
-      const source = audioContext.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(audioContext.destination);
-      source.start();
-
-      audioData.close();
-    },
-    error: (e) => console.error('[moq-api] AudioDecoder error:', e),
+  // Create decoder worker for off-main-thread decoding
+  const worker = new DecoderWorker();
+  
+  // Initialize worker for audio-only mode
+  worker.postMessage({ 
+    type: 'init-audio-only', 
+    decoderConfig: { codec: 'opus', sampleRate: 48000, numberOfChannels: 1 }
   });
+
+  // Setup AudioContext with AudioWorklet for smooth playback
+  const audioContext = new AudioContext({ sampleRate: 48000 });
+  await audioContext.audioWorklet.addModule(PCMPlayerProcessorURL);
+  const pcmPlayerNode = new AudioWorkletNode(audioContext, 'pcm-player-processor');
+  pcmPlayerNode.connect(audioContext.destination);
+  
+  console.log('[moq-api] PCM Player AudioWorklet initialized');
+
+  // Handle decoded audio from worker
+  worker.onmessage = (event) => {
+    if (event.data.type === 'audio') {
+      // samples is already Float32Array (transferred from worker)
+      pcmPlayerNode.port.postMessage(event.data.samples);
+    }
+  };
 
   try {
     // Enable datagram reception
@@ -616,8 +609,12 @@ export const subscribeToAudioDatagrams = async (
     const datagramReader = client.receivedDatagramObjects.getReader();
 
     let datagramCount = 0;
+    let lastObjectId = -1;
+    let lostCount = 0;
+    let outOfOrderCount = 0;
 
     console.log('[moq-api] Audio datagram reader started, waiting for datagrams...');
+    console.log('[moq-api] Subscribed to track:', fullTrackName);
 
     (async () => {
       try {
@@ -627,35 +624,51 @@ export const subscribeToAudioDatagrams = async (
 
           if (!moqtObject || !moqtObject.payload) continue;
 
+          // Check if this datagram is for our subscribed track
+          const receivedTrack = moqtObject.fullTrackName?.toString() || 'unknown';
+          
           datagramCount++;
+          
+          /*
+          // Track packet loss using object_id
+          const currentObjectId = Number(moqtObject.objectId ?? 0);
+          if (lastObjectId >= 0) {
+            const expectedId = lastObjectId + 1;
+            if (currentObjectId > expectedId) {
+              const missed = currentObjectId - expectedId;
+              lostCount += missed;
+              console.warn(`[moq-api] LOSS: Expected object_id ${expectedId}, got ${currentObjectId}. Missed ${missed} packets. Total lost: ${lostCount}`);
+            } else if (currentObjectId < lastObjectId) {
+              outOfOrderCount++;
+              console.warn(`[moq-api] OUT OF ORDER: Got ${currentObjectId} after ${lastObjectId}`);
+            }
+          }
+          lastObjectId = currentObjectId;
+          
 
           // Debug logging with byte details for first 10 datagrams
           if (datagramCount <= 10) {
-            const firstBytes = Array.from(moqtObject.payload.slice(0, 16)).map(b => b.toString(16).padStart(2, '0')).join(' ');
-            console.log(`[moq-api] RECV Audio #${datagramCount}, track=${moqtObject.fullTrackName?.toString()}, size=${moqtObject.payload.length}, bytes: ${firstBytes}`);
+            const firstBytes = Array.from(moqtObject.payload.slice(0, 16)).map((b: number) => b.toString(16).padStart(2, '0')).join(' ');
+            console.log(`[moq-api] RECV Audio #${datagramCount}, objId=${currentObjectId}, track=${receivedTrack}, size=${moqtObject.payload.length}, bytes: ${firstBytes}`);
           } else if (datagramCount % 100 === 0) {
-            console.log(`[moq-api] Audio datagram #${datagramCount}, size=${moqtObject.payload.length}`);
+            const lossRate = datagramCount > 0 ? ((lostCount / (datagramCount + lostCount)) * 100).toFixed(2) : '0';
+            console.log(`[moq-api] Audio #${datagramCount}, objId=${currentObjectId}, track=${receivedTrack}, lost=${lostCount} (${lossRate}%), outOfOrder=${outOfOrderCount}`);
           }
+*/
+          const currentObjectId = Number(moqtObject.objectId ?? 0);
+          const firstBytes = Array.from(moqtObject.payload.slice(0, 16)).map((b: number) => b.toString(16).padStart(2, '0')).join(' ');          
+          console.log(`[moq-api] Audio datagram #objId=${currentObjectId},bytes:${firstBytes}`);
 
-          // Configure decoder on first packet
-          if (!isDecoderConfigured) {
-            audioDecoder.configure({
-              codec: 'opus',
-              sampleRate: 48000,
-              numberOfChannels: 1,
-            });
-            isDecoderConfigured = true;
-            console.log('[moq-api] AudioDecoder configured for Opus');
-          }
-
-          // Decode the audio payload
-          const chunk = new EncodedAudioChunk({
-            type: 'key', // Opus frames are always keyframes
-            timestamp: datagramCount * 20000, // 20ms per frame
-            data: moqtObject.payload,
-          });
-
-          audioDecoder.decode(chunk);
+          // Send to worker for decoding (off main thread!)
+          // Create a copy of the payload to transfer
+          const payloadCopy = new Uint8Array(moqtObject.payload);
+          
+          worker.postMessage({
+            type: 'moq-audio',
+            payload: { payload: payloadCopy },
+            extensions: moqtObject.extensionHeaders,
+            serverTimestamp: performance.now(),
+          }, [payloadCopy.buffer]); // Transfer the buffer for efficiency
         }
       } catch (err) {
         if (!stop) {
@@ -663,7 +676,8 @@ export const subscribeToAudioDatagrams = async (
         }
       } finally {
         datagramReader.releaseLock();
-        if (audioDecoder.state !== 'closed') audioDecoder.close();
+        pcmPlayerNode.disconnect();
+        worker.terminate();
         if (audioContext.state !== 'closed') audioContext.close();
       }
     })();
@@ -671,10 +685,12 @@ export const subscribeToAudioDatagrams = async (
     // Return cleanup function
     return () => {
       stop = true;
+      pcmPlayerNode.disconnect();
+      worker.terminate();
       if (subscriptionRequestId !== undefined) {
         console.log(`[moq-api] Unsubscribing from audio ID ${subscriptionRequestId}`);
         activeSubscriptionIds.delete(subscriptionRequestId);
-        client.unsubscribe(subscriptionRequestId).catch((e) =>
+        client.unsubscribe(subscriptionRequestId).catch((e: unknown) =>
           console.warn('[moq-api] Audio unsubscribe failed:', e)
         );
       }
@@ -682,7 +698,7 @@ export const subscribeToAudioDatagrams = async (
 
   } catch (e) {
     console.error('[moq-api] Audio datagram subscribe failed:', e);
-    if (audioDecoder.state !== 'closed') audioDecoder.close();
+    worker.terminate();
     if (audioContext.state !== 'closed') audioContext.close();
     throw e;
   }
@@ -704,28 +720,6 @@ export const getLiveTrackInitData = (isVideo: boolean): Uint8Array<ArrayBufferLi
       .map(c => c.charCodeAt(0)),
   );
   return segment_buffer;
-  const mp4 = createFile();
-  mp4.appendBuffer(MP4BoxBuffer.fromArrayBuffer(segment_buffer.buffer, 0));
-  mp4.flush();
-
-  // Decide on the handler type
-  const wantHandler = isVideo ? 'vide' : 'soun';
-
-  // Filter 'moov' box
-  const moov = mp4.getBox('moov');
-  if (!moov) throw new Error('Invalid init segment, no moov box found');
-  if (!moov.boxes) throw new Error('Invalid init segment, no boxes found under moov');
-  moov.boxes = moov.boxes.filter(box => {
-    if (box.type === 'trak') {
-      const trak = box as AllRegisteredBoxes['trak'];
-      return trak.mdia.hdlr.handler === wantHandler;
-    }
-    return true;
-  });
-
-  // Write the modified boxes
-  const { buffer } = mp4.getBuffer();
-  return new Uint8Array(buffer);
 };
 
 if (typeof window !== 'undefined') {

@@ -400,7 +400,7 @@ h3 {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background-color: #ffffff;
+  background-color: #111827;
   overflow: hidden;
   position: relative;
 }
@@ -412,10 +412,10 @@ h3 {
   left: 0;
   right: 0;
   z-index: 100;
-  background: #ffffff;
+  background: #1f2937;
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-bottom: 1px solid #374151;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
   transition: transform 0.3s ease, opacity 0.3s ease;
 }
 
@@ -497,17 +497,18 @@ h3 {
 
 .header-btn {
   padding: 8px 16px;
-  border: 1px solid #ccc;
+  border: 1px solid #374151;
   border-radius: 4px;
   font-size: 0.85rem;
   font-weight: 500;
   cursor: pointer;
-  background-color: #f5f5f5;
-  color: #333;
+  background-color: #374151;
+  color: white;
+  transition: background-color 0.2s ease;
 }
 
 .header-btn:hover {
-  background-color: #e8e8e8;
+  background-color: #4b5563;
 }
 
 .independent-mode-banner {
@@ -524,7 +525,7 @@ h3 {
   display: flex;
   gap: 12px;
   padding: 16px 24px;
-  background: #f5f5f5;
+  background: #1f2937;
   overflow-x: auto;
   flex-shrink: 0;
   margin-top: 8px;
@@ -532,32 +533,27 @@ h3 {
 
 .camera-box {
   position: relative;
-  width: 180px;
-  min-width: 180px;
-  background-color: #ffffff;
-  border-radius: 12px;
+  width: 240px;
+  min-width: 240px;
+  background-color: #1f2937;
+  border-radius: 8px;
   overflow: hidden;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   transition: all 0.3s ease;
   flex-shrink: 0;
 }
 
 .camera-box:hover {
-  border-color: rgba(87, 123, 159, 0.6);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
 }
 
 .camera-box-self {
-  border-color: #577B9F;
-  box-shadow: 0 0 10px rgba(87, 123, 159, 0.3);
+  border: 2px solid #3b82f6;
 }
 
 .camera-video-area {
   width: 100%;
-  aspect-ratio: 4 / 3;
-  background: linear-gradient(135deg, #1a1a2e 0%, #0f0f23 100%);
+  aspect-ratio: 16 / 9;
+  background: #374151;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -579,13 +575,25 @@ h3 {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #999;
-  background: #f0f0f0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
 }
 
-.camera-avatar {
-  font-size: 2rem;
-  margin-bottom: 4px;
+/* Initials display for camera off */
+.camera-initials {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #577B9F 0%, #3d5a7a 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  box-shadow: 0 4px 12px rgba(87, 123, 159, 0.4);
 }
 
 .camera-live-badge {
@@ -597,14 +605,29 @@ h3 {
   50% { opacity: 0.7; }
 }
 
-/* Camera Name Top Right - Always visible overlay */
-.camera-name-top {
+/* Camera Name Bottom Left - Always visible overlay */
+.camera-name-bottom {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  bottom: 8px;
+  left: 8px;
   display: flex;
   pointer-events: none;
 }
+
+.camera-name-bottom .camera-name {
+  background: rgba(0, 0, 0, 0.7);
+  color: white;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
+
 
 .camera-name-top .camera-name {
   background: rgba(0, 0, 0, 0.6);
@@ -619,38 +642,147 @@ h3 {
   max-width: 120px;
 }
 
-/* Camera Mute Button - Top left, shows on hover */
-.camera-mute-btn {
+/* Camera control buttons container - top right - demo-timetravel style */
+.camera-controls {
   position: absolute;
   top: 8px;
-  left: 8px;
-  width: 28px;
-  height: 28px;
+  right: 8px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  z-index: 10;
+}
+
+/* Camera control buttons container - top right - maximize button */
+.camera-controls-top {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  z-index: 10;
+}
+
+/* Camera control buttons container - bottom right - demo-timetravel style */
+.camera-controls-bottom {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  opacity: 1;
+  transition: opacity 0.2s ease;
+  z-index: 10;
+}
+
+.camera-box:hover .camera-controls {
+  opacity: 1;
+}
+
+.camera-box:hover .camera-controls-bottom {
+  opacity: 1;
+}
+
+.camera-box:hover .camera-controls-top {
+  opacity: 1;
+}
+
+/* Maximize button style */
+.camera-control-btn.maximize-btn {
+  background-color: rgba(55, 65, 81, 0.8);
+}
+
+.camera-control-btn.maximize-btn:hover {
+  background-color: rgba(75, 85, 99, 1);
+}
+
+/* Expanded/Maximized camera box */
+.camera-box.expanded {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 80vw;
+  max-width: 1200px;
+  height: auto;
+  aspect-ratio: 16/9;
+  z-index: 1000;
+  border-radius: 12px;
+  box-shadow: 0 25px 50px rgba(0, 0, 0, 0.5);
+}
+
+.camera-box.expanded .camera-video-area {
+  border-radius: 12px;
+}
+
+/* Overlay behind expanded video */
+.expanded-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.8);
+  z-index: 999;
+}
+
+/* Icon size utilities - Tailwind-like classes */
+.w-4 {
+  width: 16px;
+  height: 16px;
+}
+.h-4 {
+  width: 16px;
+  height: 16px;
+}
+
+/* Camera control buttons - demo-timetravel style */
+.camera-control-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
   border: none;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.5);
+  background-color: rgb(22, 163, 74); /* Green - subscribed state */
   color: white;
-  font-size: 0.8rem;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
-  transition: all 0.2s ease;
-  z-index: 10;
+  transition: background-color 0.15s ease;
+  padding: 0;
 }
 
-.camera-box:hover .camera-mute-btn {
-  opacity: 1;
+.camera-control-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
-.camera-mute-btn:hover {
-  background: rgba(87, 123, 159, 0.9);
-  transform: scale(1.1);
+/* Info button style */
+.camera-control-btn.info-btn {
+  background-color: rgba(59, 130, 246, 0.9);
 }
 
-.camera-mute-btn.muted {
-  background: rgba(231, 76, 60, 0.8);
+.camera-control-btn.info-btn:hover {
+  background-color: rgba(37, 99, 235, 1);
+}
+
+.camera-control-btn:hover {
+  background-color: rgb(21, 128, 61); /* Darker green on hover */
+}
+
+.camera-control-btn.off {
+  background-color: rgb(75, 85, 99); /* Gray - unsubscribed state */
+  color: white;
+}
+
+.camera-control-btn.off:hover {
+  background-color: rgb(220, 38, 38); /* Red on hover for unsubscribed */
 }
 
 /* Camera Name Center - Shows on hover */
@@ -732,22 +864,7 @@ h3 {
   text-overflow: ellipsis;
 }
 
-.camera-controls {
-  display: none;
-}
 
-.camera-control-btn {
-  display: none;
-}
-
-.camera-control-btn:hover {
-  background-color: #577B9F;
-  transform: scale(1.1);
-}
-
-.camera-control-btn.active {
-  background-color: #28a745;
-}
 
 /* Main Content Area */
 .main-content-area {
@@ -756,6 +873,7 @@ h3 {
   min-height: 0;
   padding: 16px 24px;
   gap: 16px;
+  background-color: #111827;
 }
 
 /* Video Section */
@@ -884,7 +1002,7 @@ h3 {
   min-width: 340px;
   background-color: #ffffff;
   border-radius: 12px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid #e5e7eb;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
   display: flex;
   flex-direction: column;
@@ -900,8 +1018,8 @@ h3 {
   height: 28px;
   border: none;
   border-radius: 50%;
-  background-color: rgba(0, 0, 0, 0.05);
-  color: #666;
+  background-color: #f3f4f6;
+  color: #6b7280;
   font-size: 1rem;
   cursor: pointer;
   display: flex;
@@ -912,8 +1030,8 @@ h3 {
 }
 
 .chat-close-btn:hover {
-  background-color: rgba(0, 0, 0, 0.1);
-  color: #333;
+  background-color: #e5e7eb;
+  color: #374151;
 }
 
 /* Chat Component Styles */
@@ -921,12 +1039,12 @@ h3 {
   display: flex;
   flex-direction: column;
   height: 100%;
-  color: #333;
+  color: #1f2937;
 }
 
 .chat-header {
   padding: 16px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+  border-bottom: 1px solid #e5e7eb;
   flex-shrink: 0;
 }
 
@@ -937,7 +1055,7 @@ h3 {
 }
 
 .chat-icon {
-  font-size: 1.2rem;
+  color: #577B9F;
 }
 
 .chat-title {
@@ -995,7 +1113,7 @@ h3 {
 .chat-sender {
   font-size: 0.75rem;
   font-weight: 600;
-  color: #555;
+  color: #6b7280;
 }
 
 .chat-time {
@@ -1018,15 +1136,16 @@ h3 {
 }
 
 .chat-bubble-other {
-  background-color: #f0f0f0;
+  background-color: #f3f4f6;
   border-bottom-left-radius: 4px;
-  color: #333;
+  color: #1f2937;
 }
 
 .chat-input-container {
   padding: 12px 16px;
-  border-top: 1px solid rgba(0, 0, 0, 0.1);
+  border-top: 1px solid #e5e7eb;
   flex-shrink: 0;
+  position: relative;
 }
 
 .chat-quick-emojis {
@@ -1053,7 +1172,7 @@ h3 {
 }
 
 .quick-emoji-btn:hover {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.1);
   transform: scale(1.2);
 }
 
@@ -1064,7 +1183,7 @@ h3 {
   right: 16px;
   margin-bottom: 8px;
   background-color: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid #e5e7eb;
   border-radius: 12px;
   box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.15);
   z-index: 20;
@@ -1072,12 +1191,12 @@ h3 {
 
 .emoji-picker-header {
   padding: 10px 12px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+  border-bottom: 1px solid #e5e7eb;
 }
 
 .emoji-picker-title {
   font-size: 0.75rem;
-  color: #888;
+  color: #6b7280;
   margin: 0;
 }
 
@@ -1101,7 +1220,7 @@ h3 {
 }
 
 .emoji-picker-btn:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: #f3f4f6;
   transform: scale(1.15);
 }
 
@@ -1118,10 +1237,10 @@ h3 {
 .chat-input {
   width: 100%;
   padding: 10px 40px 10px 14px;
-  background-color: #f5f5f5;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  background-color: #f3f4f6;
+  border: 1px solid #e5e7eb;
   border-radius: 20px;
-  color: #333;
+  color: #1f2937;
   font-size: 0.9rem;
   outline: none;
   transition: all 0.2s ease;
@@ -1129,11 +1248,11 @@ h3 {
 
 .chat-input:focus {
   border-color: #577B9F;
-  background-color: #fff;
+  background-color: #ffffff;
 }
 
 .chat-input::placeholder {
-  color: #999;
+  color: #9ca3af;
 }
 
 .emoji-toggle-btn {
@@ -1143,15 +1262,19 @@ h3 {
   transform: translateY(-50%);
   background: none;
   border: none;
-  font-size: 1.1rem;
   cursor: pointer;
   padding: 4px;
   border-radius: 50%;
   transition: all 0.2s ease;
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .emoji-toggle-btn:hover {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: #e5e7eb;
+  color: #577B9F;
 }
 
 .chat-send-btn {
@@ -1265,78 +1388,89 @@ h3 {
   }
 }
 
-/* Bottom Controls - Floating Circular Buttons */
+/* Bottom Controls - Floating Circular Buttons - demo-timetravel style */
 .bottom-controls {
   position: fixed;
-  bottom: 32px;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 0;
+  left: 0;
+  right: 0;
   display: flex;
-  gap: 16px;
+  justify-content: center;
   align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  background: #1f2937;
+  border-top: 1px solid #374151;
   z-index: 100;
 }
 
 .control-btn {
-  width: 56px;
-  height: 56px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: none;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.95);
-  color: #333;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  background: #374151;
+  color: white;
   transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.control-btn svg {
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px;
+  min-height: 24px;
+  flex-shrink: 0;
 }
 
 .control-btn:hover {
-  transform: scale(1.08);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
+  background: #4b5563;
 }
 
 .control-btn.off {
-  background: rgba(244, 67, 54, 0.1);
-  color: #d32f2f;
-}
-
-.control-btn.off:hover {
-  background: rgba(244, 67, 54, 0.2);
-}
-
-.control-btn.leave-btn {
-  background: #f44336;
+  background: #dc2626;
   color: white;
 }
 
+.control-btn.off:hover {
+  background: #b91c1c;
+}
+
+.control-btn.leave-btn {
+  background: #dc2626;
+  color: white;
+  margin-left: 20px;
+}
+
 .control-btn.leave-btn:hover {
-  background: #d32f2f;
-  transform: scale(1.08);
+  background: #b91c1c;
 }
 
 .control-btn.chat-btn {
-  color: #577B9F;
+  background: #374151;
+  color: white;
 }
 
 .control-btn.chat-btn.active {
-  background: #577B9F;
+  background: #3b82f6;
   color: white;
 }
 
 .control-btn.chat-btn:hover {
-  color: #4a6b8a;
+  background: #4b5563;
 }
 
 .control-btn.chat-btn.active:hover {
-  background: #4a6b8a;
-  color: white;
+  background: #2563eb;
 }
 
 /* Adjust main content to account for bottom bar */
 .main-content-area {
-  padding-bottom: 96px;
+  padding-bottom: 64px;
 }
 
 @media (max-width: 600px) {
@@ -1360,16 +1494,23 @@ h3 {
   }
 
   .bottom-controls {
-    gap: 12px;
+    gap: 10px;
+    padding: 10px;
   }
 
   .control-btn {
-    width: 48px;
-    height: 48px;
+    width: 40px;
+    height: 40px;
   }
 
   .control-btn svg {
-    width: 20px;
-    height: 20px;
+    width: 22px !important;
+    height: 22px !important;
+    min-width: 22px;
+    min-height: 22px;
+  }
+
+  .control-btn.leave-btn {
+    margin-left: 16px;
   }
 }
