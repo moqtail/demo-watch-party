@@ -35,11 +35,11 @@ services:
       - relay
     restart: unless-stopped
     volumes:
-      - /root/tjoji:/root/tjoji:ro
+      - ./source.mp4:/source.mp4:ro
     environment:
       RELAY_URL: "https://relay:4433"
       STREAM_NAME: "moqtail-watch-party-live/video"
-      INPUT_FILE: "/root/tjoji/basket_full_match-trimmedskip190.mp4"
+      INPUT_FILE: "/source.mp4"
       LOOP: "true"
       VIDEO_BITRATE: "2M"
       RUST_LOG: "info"

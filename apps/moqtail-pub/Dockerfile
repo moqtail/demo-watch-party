@@ -29,7 +29,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 
 ENV RELAY_URL="https://relay:4433"
 ENV STREAM_NAME="live"
-ENV INPUT_FILE="/root/tjoji/basket_full_match-trimmedskip190.mp4"
+ENV INPUT_FILE="/source.mp4"
 ENV LOOP="true"
 ENV RUST_LOG="info"
 
