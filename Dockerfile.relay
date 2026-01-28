@@ -1,31 +1,28 @@
-FROM rust:alpine3.21 AS relay-builder
+FROM rust:alpine3.21 AS builder
 
-# Install system dependencies
-RUN apk --no-cache add git musl-dev
+RUN apk add --no-cache git musl-dev
 
-# Clone the relay (draft 11)
 WORKDIR /moqtail
+
 RUN git init . && \
     git remote add origin https://github.com/streaming-university/moqtail.git && \
     git fetch --depth 1 origin datagram-support && \
     git checkout datagram-support
 
-# Build the relay
 RUN cargo install --path apps/relay
 
 FROM alpine:3.21
 
-# Install required dependencies
-RUN apk --no-cache add ca-certificates
+RUN apk add --no-cache ca-certificates
 
-# Create directory for relay certificates
 RUN mkdir -p /etc/relay/cert
 
-# Copy the relay binary from the builder stage
-COPY --from=relay-builder /usr/local/cargo/bin/relay /usr/local/bin/relay
+COPY --from=builder /usr/local/cargo/bin/relay /usr/local/bin/relay
 
-# Expose the relay port
-EXPOSE 4433
+RUN adduser -D -u 1000 relay && \
+    chown -R relay:relay /etc/relay
+USER relay
 
-# Start the relay
+EXPOSE 4433/udp
+
 ENTRYPOINT ["relay", "--host", "0.0.0.0", "--cert-file", "/etc/relay/cert/cert.pem", "--key-file", "/etc/relay/cert/key.pem"]

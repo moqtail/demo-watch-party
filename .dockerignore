@@ -1,0 +1,19 @@
+# Ignore apps (relay builds from git clone, not local files)
+apps
+node_modules
+target
+
+# Git
+.git
+.gitignore
+
+# IDE
+.vscode
+.idea
+
+# Misc
+*.md
+*.log
+.env*
+
+**/*.md
