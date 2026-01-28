@@ -1155,8 +1155,12 @@ function App() {
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
 
         // Get audio stream (keep video if already active)
+        // Check if we have live audio tracks (not just existing but stopped/ended ones)
         let stream = localStreamRef.current
-        if (!stream || stream.getAudioTracks().length === 0) {
+        const hasLiveAudioTrack = stream?.getAudioTracks().some(t => t.readyState === 'live')
+        
+        if (!stream || !hasLiveAudioTrack) {
+          console.log('[App] Getting fresh audio stream (no live audio tracks)')
           stream = await getUserMediaStream(isCameraOn, true)
           localStreamRef.current = stream
 
