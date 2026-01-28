@@ -1613,6 +1613,14 @@ function App() {
     if (userRole === 'follower' && !isIndependentMode) {
       return
     }
+
+    const isLive = mainTrackName!.namespace.fields[0].toUtf8().includes('live');
+
+    if (isLive) {
+      console.log('[App] Seeking ignored for live track');
+      return;
+    }
+
     const video = videoRef.current
     if (!video || isSeeking.current) return
 
@@ -2049,7 +2057,7 @@ function App() {
                 <div className="video-player-container">
                   <video
                     ref={videoRef}
-                    controls={userRole === 'leader' || (userRole === 'follower' && isIndependentMode)}
+                    controls={(!mainTrackName?.namespace.fields[0].toUtf8().includes('live') && userRole === 'leader') || (userRole === 'follower' && isIndependentMode)}
                     className="video-player"
                     src={videoUrl}
                     onContextMenu={(e) => e.preventDefault()}
