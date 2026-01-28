@@ -19,10 +19,6 @@ RUN mkdir -p /etc/relay/cert
 
 COPY --from=builder /usr/local/cargo/bin/relay /usr/local/bin/relay
 
-RUN adduser -D -u 1000 relay && \
-    chown -R relay:relay /etc/relay
-USER relay
-
 EXPOSE 4433/udp
 
 ENTRYPOINT ["relay", "--host", "0.0.0.0", "--cert-file", "/etc/relay/cert/cert.pem", "--key-file", "/etc/relay/cert/key.pem"]
