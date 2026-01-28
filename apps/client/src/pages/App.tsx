@@ -1089,10 +1089,14 @@ function App() {
       } else {
         // Start camera - connect to relay with dedicated publisher client
         const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
-
+         
         // Get video stream (keep audio if already active)
+        // Check if we have live video tracks (not just existing but stopped/ended ones)
         let stream = localStreamRef.current
-        if (!stream || stream.getVideoTracks().length === 0 || stream.getVideoTracks()[0].readyState === 'ended') {
+        const hasLiveVideoTrack = stream?.getVideoTracks().some(t => t.readyState === 'live')
+        
+        if (!stream || !hasLiveVideoTrack) {
+          console.log('[App] Getting fresh video stream (no live video tracks)')
           stream = await getUserMediaStream(true, isMicOn)
           localStreamRef.current = stream
         }
