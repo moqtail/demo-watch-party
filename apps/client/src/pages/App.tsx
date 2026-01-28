@@ -346,7 +346,10 @@ function App() {
 
   const handleRemoteSubscription = useCallback(async (userId: string, trackName: string, canvas: HTMLCanvasElement) => {
 
-    if (subscriptionsRef.current.has(userId)) return;
+    if (subscriptionsRef.current.has(userId)) {
+      console.log(`[App] Already subscribed to ${userId}, skipping`);
+      return;
+    }
 
     try {
       console.log(`[App] Starting subscription for user ${userId} on track ${trackName}`);
@@ -356,6 +359,7 @@ function App() {
       const cleanup = await subscribeToPeer(trackName, canvas);
       // Store cleanup
       subscriptionCleanupsRef.current[userId] = cleanup;
+      console.log(`[App] Subscription successful for ${userId}`);
 
     } catch (err) {
       console.error(`[App] Failed to subscribe to ${userId}:`, err);
@@ -1257,18 +1261,14 @@ function App() {
               try {
                 // We AWAIT here. The next update cannot run until this finishes.
                 // This prevents the "Unsubscribe while Subscribing" crash.
-                const cleanup = await handleRemoteSubscription(update.userId, trackName, canvas);
-
-                // Double-check we haven't been cancelled while waiting
-                if (!subscriptionCleanupsRef.current[update.userId]) {
-                  subscriptionCleanupsRef.current[update.userId] = cleanup;
-                } else {
-                  cleanup(); // Weird edge case, clean up just in case
-                }
+                // handleRemoteSubscription stores the cleanup internally
+                await handleRemoteSubscription(update.userId, trackName, canvas);
               } catch (e) {
                 console.error(`[Queue] Video sub failed for ${update.userId}`, e);
               }
             }
+          } else {
+            console.log(`[Queue] Already subscribed to video for ${update.userId}, skipping`);
           }
         }
         else if (!update.isCameraOn) {
