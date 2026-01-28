@@ -7,11 +7,12 @@ edition = "2024"
 anyhow = "1.0.97"
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-wtransport = {version = "0.6.1", features = ["dangerous-configuration"] }
+# wtransport hasn't released a new version since 0.6.1
+wtransport = { git = "https://github.com/BiagioFesta/wtransport.git", rev = "974806bb351e71005de50d029da1eaacbebffe0f" }
 tokio = { version = "1.0", features = ["full"] }
 serde_json = "1.0.140"
 bytes = "1.10.1"
-moqtail = { git = "https://github.com/moqtail/moqtail.git", branch = "SyncPlay"}
+moqtail = { git = "https://github.com/moqtail/moqtail.git", branch = "datagram-support"}
 mp4 = "0.14"
 serde = { version = "1.0", features = ["derive"] }
 reqwest = { version = "0.11", features = ["json"] }

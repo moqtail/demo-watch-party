@@ -43,11 +43,11 @@ const connectionToUserId = new Map<WebSocket, { userId: string; roomId: string }
 
 const wss = new WebSocketServer({ port: PORT });
 
-//console.log(`SyncPlay WebSocket Server started on port ${PORT}`);
-//console.log(`Max rooms: ${serverConfig.maxRoomCount}, Max users per room: ${serverConfig.maxUsersPerRoom}`);
+console.log(`SyncPlay WebSocket Server started on port ${PORT}`);
+console.log(`Max rooms: ${serverConfig.maxRoomCount}, Max users per room: ${serverConfig.maxUsersPerRoom}`);
 
 wss.on('connection', (ws: WebSocket) => {
-  //console.log('New WebSocket connection established');
+  console.log('New WebSocket connection established');
 
   roomManager.addConnection(ws);
 
@@ -62,7 +62,7 @@ wss.on('connection', (ws: WebSocket) => {
   });
 
   ws.on('close', () => {
-    //console.log('WebSocket connection closed');
+    console.log('WebSocket connection closed');
     handleDisconnect(ws);
   });
 
@@ -73,7 +73,7 @@ wss.on('connection', (ws: WebSocket) => {
 });
 
 function handleMessage(ws: WebSocket, message: ClientMessage): void {
-  //console.log('Received message:', message.type);
+  console.log('Received message:', message.type);
 
   switch (message.type) {
     case 'join-as-leader':
@@ -111,18 +111,18 @@ function handleJoinRoom(ws: WebSocket, message: JoinRoomMessage): void {
   const role = message.type === 'join-as-leader' ? 'leader' : 'follower';
   const { roomId, userName, mediaTrackName } = message;
 
-  //console.log(`User "${userName}" attempting to join room "${roomId}" as ${role.toUpperCase()}`);
+  console.log(`User "${userName}" attempting to join room "${roomId}" as ${role.toUpperCase()}`);
 
   const result = roomManager.joinRoom(roomId, role, userName, mediaTrackName, ws);
 
   if (!result.success) {
-    //console.log(`Join failed: ${result.error?.message}`);
+    console.log(`Join failed: ${result.error?.message}`);
     sendError(ws, result.error!.code, result.error!.message);
     return;
   }
 
   connectionToUserId.set(ws, { userId: result.userId!, roomId });
-  //console.log(`User "${userName}" successfully joined room "${roomId}" as ${role.toUpperCase()}`);
+  console.log(`User "${userName}" successfully joined room "${roomId}" as ${role.toUpperCase()}`);
 }
 
 function handleSyncUpdate(ws: WebSocket, message: SyncUpdateMessage): void {
@@ -142,7 +142,7 @@ function handlePlaybackControl(ws: WebSocket, message: PlaybackControlMessage): 
     return;
   }
 
-  //console.log(`Playback control: ${message.action} at ${message.timestamp.toFixed(2)}s`);
+  console.log(`Playback control: ${message.action} at ${message.timestamp.toFixed(2)}s`);
   roomManager.handlePlaybackControl(connection.roomId, connection.userId, message);
 }
 
@@ -177,7 +177,7 @@ function handleGetConfig(ws: WebSocket): void {
 function handleDisconnect(ws: WebSocket): void {
   const connection = connectionToUserId.get(ws);
   if (connection) {
-    //console.log(`User disconnecting from room "${connection.roomId}"`);
+    console.log(`User disconnecting from room "${connection.roomId}"`);
     roomManager.leaveRoom(connection.roomId, connection.userId);
     connectionToUserId.delete(ws);
   }

@@ -19,7 +19,7 @@ import { Eye, EyeOff, Volume2, VolumeX, Mic, MicOff, Video, VideoOff, PhoneOff, 
 import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
-  subscribeToDemo,
+  subscribeToTrack,
   requestInitWithMOQ,
   requestFragmentRangeBodyWithMOQ,
   fetchRangeStreamingWithMOQ,
@@ -27,6 +27,7 @@ import {
   subscribeToChat,
   subscribeToAudioDatagrams,
   unsubscribeAll,
+  getLiveTrackInitData,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -48,7 +49,14 @@ import {
 import '../MP4Requester.css'
 import './App.css'
 
+import {
+  Tuple,
+  FullTrackName
+} from 'moqtail-ts/model'
+
 const MSE_MIME = 'video/mp4; codecs="avc1.64001F, mp4a.40.2"'
+const MSE_MIME_LIVE = 'video/mp4; codecs="avc1.42C01E, mp4a.40.2"'
+//const MSE_MIME_LIVE = 'video/mp4; codecs="avc1.42C01E"'
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
   // Threshold 1 (Stay -> Pace): Default 50ms
@@ -77,6 +85,8 @@ function App() {
 
   const [relaySubscribed, setRelaySubscribed] = useState(false)
   const hasAutoSubscribedRef = useRef(false)
+
+  const [mainTrackName, setMainTrackName] = useState<FullTrackName | null>(null)
 
   // Track which peers we are currently subscribed to
   const subscriptionsRef = useRef<Set<string>>(new Set());
@@ -401,11 +411,7 @@ function App() {
 
   // Check WebTransport support on mount
   useEffect(() => {
-    if (typeof WebTransport === 'undefined') {
-      setIsWebTransportSupported(false)
-    } else {
-      setIsWebTransportSupported(true)
-    }
+    setIsWebTransportSupported(typeof WebTransport !== 'undefined')
   }, [])
 
   // Auto-subscribe to relay once when app loads
@@ -413,7 +419,12 @@ function App() {
     const autoSubscribe = async () => {
       if (!hasAutoSubscribedRef.current && isWebTransportSupported) {
         try {
-          await subscribeToDemo()
+          const namespaceStr = "moqtail-watch-party-on-demand";
+          const trackNameStr = "bbb";
+          console.log('[moq-api] Subscribing to demo track. Namespace:', namespaceStr, 'Track:', trackNameStr);
+          const namespace = Tuple.fromUtf8Path(namespaceStr);
+          const fullTrackName = FullTrackName.tryNew(namespace, trackNameStr);
+          await subscribeToTrack(fullTrackName)
           setRelaySubscribed(true)
           hasAutoSubscribedRef.current = true
         } catch (err) {
@@ -885,7 +896,18 @@ function App() {
       setRequestState({ isLoading: true, error: null })
 
       const video = serverConfig.videoCatalog.find(v => v.id === videoId)
-      const trackName = video?.trackName || 'moqtail/demo'
+      const fullTrackNameStr = video?.trackName || 'moqtail/demo'
+
+      const parts = fullTrackNameStr.split('/');
+      const trackName = parts.pop() || '';
+      const namespaceStr = parts.join('/');
+
+      const namespace = Tuple.fromUtf8Path(namespaceStr);
+      const fullTrackName = FullTrackName.tryNew(namespace, trackName);
+
+      console.log(`[App] Joining room ${roomId} as ${role} (${userName}) with track ${namespaceStr}/${trackName}`)
+
+      setMainTrackName(fullTrackName)
 
       let joinSuccessful = false
       let joinError: string | null = null
@@ -904,7 +926,7 @@ function App() {
       const unsubRoomState = syncService.onRoomState(handleRoomStateOnce)
       const unsubError = syncService.onError(handleErrorOnce)
 
-      syncService.joinRoom(roomId, role, userName, trackName)
+      syncService.joinRoom(roomId, role, userName, fullTrackNameStr)
 
       await new Promise(resolve => setTimeout(resolve, 800))
 
@@ -925,7 +947,7 @@ function App() {
       setCurrentRoomId(roomId)
       setCurrentPage('room')
 
-      await handleJoinRoomClick(role)
+      await handleJoinRoomClick(role, fullTrackName)
 
     } catch (err) {
       console.error('[App] Join room failed', err)
@@ -1214,7 +1236,66 @@ function App() {
         )
       );
 
-      // 2. Keep roomState in sync (Moved up slightly for clarity, no logic change)
+      const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
+
+      const isRemoteUser = update.userId !== roomState?.userId;
+      // 2. Handle Video Subscription Logic (only for remote users)
+      if (!isRemoteUser) {
+        // Skip subscription logic for our own updates
+      } else if (update.isCameraOn && trackName) {
+        // Only subscribe if not already subscribed
+        if (!subscriptionCleanupsRef.current[update.userId]) {
+          setTimeout(async () => {
+            const canvas = remoteCanvasRefs.current[update.userId];
+
+            // Pass the track name from the update message!
+            if (canvas && trackName) {
+              await handleRemoteSubscription(update.userId, trackName, canvas);
+            }
+          }, 50);
+        }
+      } else if (!update.isCameraOn) {
+        // Only cleanup when camera is explicitly OFF
+        // ALWAYS clear the Set first, even if cleanup doesn't exist yet
+        subscriptionsRef.current.delete(update.userId);
+
+        const cleanup = subscriptionCleanupsRef.current[update.userId];
+        if (cleanup) {
+          console.log(`[App] Camera OFF for ${update.userId} - Unsubscribing...`);
+          cleanup(); // <--- Kill the subscription
+          delete subscriptionCleanupsRef.current[update.userId]; // <--- Clear the ref so we can sub again later
+        }
+      }
+
+      // 3. Handle Audio Subscription Logic
+      const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
+
+      if (update.isMicOn && isRemoteUser && audioTrackName) {
+        // Check if we already have an audio subscription
+        if (!audioSubscriptionCleanupsRef.current[update.userId]) {
+          console.log(`[App] Mic ON for ${update.userId} - Subscribing to audio datagrams: ${audioTrackName}`);
+
+          setTimeout(async () => {
+            try {
+              const cleanup = await subscribeToAudioDatagrams(audioTrackName);
+              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
+              console.log(`[App] Audio subscription established for ${update.userId}`);
+            } catch (error) {
+              console.error(`[App] Failed to subscribe to audio for ${update.userId}:`, error);
+            }
+          }, 50);
+        }
+      } else if (!update.isMicOn && isRemoteUser) {
+        // Clean up audio subscription when mic turns off
+        const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
+        if (audioCleanup) {
+          console.log(`[App] Mic OFF for ${update.userId} - Unsubscribing from audio...`);
+          audioCleanup();
+          delete audioSubscriptionCleanupsRef.current[update.userId];
+        }
+      }
+
+      // 4. Keep roomState in sync
       setRoomState(prev => {
         if (!prev) return prev;
         return {
@@ -1226,95 +1307,6 @@ function App() {
           ),
         };
       });
-
-      const isRemoteUser = update.userId !== roomState?.userId;
-
-      // If it's us, we don't need to subscribe.
-      if (!isRemoteUser) return;
-
-      // ============================================================
-      // THE FIX: SERIALIZED OPERATION QUEUE
-      // ============================================================
-
-      // Get the existing promise chain for this user (or start a new one)
-      const previousOperation = subscriberOperationQueues.current[update.userId] || Promise.resolve();
-
-      // Append this new update to the end of the line
-      const nextOperation = previousOperation.then(async () => {
-
-        // --- VIDEO LOGIC (Serialized) ---
-        const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
-
-        if (update.isCameraOn && trackName) {
-          // CHECK: Only subscribe if we are NOT already subscribed
-          if (!subscriptionCleanupsRef.current[update.userId]) {
-            const canvas = remoteCanvasRefs.current[update.userId];
-            if (canvas) {
-              try {
-                // We AWAIT here. The next update cannot run until this finishes.
-                // This prevents the "Unsubscribe while Subscribing" crash.
-                const cleanup = await handleRemoteSubscription(update.userId, trackName, canvas);
-
-                // Double-check we haven't been cancelled while waiting
-                if (!subscriptionCleanupsRef.current[update.userId]) {
-                  subscriptionCleanupsRef.current[update.userId] = cleanup;
-                } else {
-                  cleanup(); // Weird edge case, clean up just in case
-                }
-              } catch (e) {
-                console.error(`[Queue] Video sub failed for ${update.userId}`, e);
-              }
-            }
-          }
-        }
-        else if (!update.isCameraOn) {
-          // Clean up VIDEO
-          const cleanup = subscriptionCleanupsRef.current[update.userId];
-          if (cleanup) {
-            console.log(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
-            try {
-              await cleanup(); // Wait for network to finish unsubscribing
-            } catch (e) { console.warn(e); }
-
-            delete subscriptionCleanupsRef.current[update.userId];
-            subscriptionsRef.current.delete(update.userId);
-          }
-        }
-
-        // --- AUDIO LOGIC (Serialized) ---
-        const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
-
-        if (update.isMicOn && audioTrackName) {
-          // CHECK: Only subscribe if not already subscribed
-          if (!audioSubscriptionCleanupsRef.current[update.userId]) {
-            console.log(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
-            try {
-              const cleanup = await subscribeToAudioDatagrams(audioTrackName);
-              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
-            } catch (error) {
-              console.error(`[Queue] Audio sub failed for ${update.userId}:`, error);
-            }
-          }
-        }
-        else if (!update.isMicOn) {
-          // Clean up AUDIO
-          const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
-          if (audioCleanup) {
-            console.log(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
-            try {
-              await audioCleanup();
-            } catch (e) { console.warn(e); }
-
-            delete audioSubscriptionCleanupsRef.current[update.userId];
-          }
-        }
-
-      }).catch((err) => {
-        console.error(`[Queue] Critical error in media queue for ${update.userId}`, err);
-      });
-
-      // Update the Ref so the next event waits for this one
-      subscriberOperationQueues.current[update.userId] = nextOperation;
     });
 
     return () => {
@@ -1402,7 +1394,7 @@ function App() {
     }
   }, [isCameraOn])
 
-  const handleJoinRoomClick = async (role: UserRole) => {
+  const handleJoinRoomClick = async (role: UserRole, fullTrackName: FullTrackName) => {
     try {
       setRequestState({ isLoading: true, error: null });
       streamingRef.current = true;
@@ -1423,6 +1415,8 @@ function App() {
       mediaSourceRef.current = ms;
       const url = URL.createObjectURL(ms);
 
+      const isLive = fullTrackName.namespace.fields[0].toUtf8().includes('live');
+
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
           reject(new Error('MediaSource initialization timeout'));
@@ -1430,8 +1424,9 @@ function App() {
 
         ms.addEventListener('sourceopen', async () => {
           try {
+            console.log('[App] isTypeSupported', MediaSource.isTypeSupported(isLive ? MSE_MIME_LIVE : MSE_MIME));
             clearTimeout(timeout);
-            const sb = ms.addSourceBuffer(MSE_MIME);
+            const sb = ms.addSourceBuffer(isLive ? MSE_MIME_LIVE : MSE_MIME);
             sourceBufferRef.current = sb;
 
             sb.addEventListener('updateend', () => {
@@ -1439,13 +1434,49 @@ function App() {
               maybeAppendNext();
             });
 
-            const initData = await requestInitWithMOQ();
-            enqueueAppend(initData);
-            bufferedRangesRef.current.add(0);
-
             setRequestState((prev) => ({ ...prev, isLoading: false }));
 
             resolve();
+
+            if (isLive) {
+              console.log('[App] Live track detected');
+              (async () => {
+                const initData = getLiveTrackInitData(true);
+                enqueueAppend(initData);
+
+                await subscribeToTrack(fullTrackName, (payload) => {
+                  enqueueAppend(payload);
+                  if (sb.buffered.length > 0) {
+                    const diff = sb.buffered.end(sb.buffered.length - 1) - sb.buffered.start(sb.buffered.length - 1);
+                    if (videoRef.current!.currentTime === 0 && diff > 1) {
+                      videoRef.current!.currentTime = sb.buffered.end(sb.buffered.length - 1); // Jump to near-live
+                    }
+                  }
+
+                });
+              })();
+
+
+              (async () => {
+                let audioTrackName = FullTrackName.tryNew(
+                  fullTrackName.namespace,
+                  'audio'
+                );
+                // const initData = getLiveTrackInitData(false);
+                // enqueueAppend(initData);
+                await subscribeToTrack(audioTrackName, (payload) => {
+                  enqueueAppend(payload);
+                });
+              })();
+
+
+              return;
+            }
+
+            const initData = await requestInitWithMOQ(fullTrackName!);
+            enqueueAppend(initData);
+            bufferedRangesRef.current.add(0);
+
 
             // Start the streaming loop in the background
             (async () => {
@@ -1499,6 +1530,7 @@ function App() {
 
                     try {
                       await fetchRangeStreamingWithMOQ(
+                        fullTrackName,
                         targetGroup,
                         0,
                         endGroup,
@@ -1601,7 +1633,7 @@ function App() {
         // Advance nextGroup immediately to avoid the streaming loop fetching overlapping ranges
         nextGroupRef.current = Math.max(nextGroupRef.current, endGroup + 1)
 
-        const fragmentData = await requestFragmentRangeBodyWithMOQ({
+        const fragmentData = await requestFragmentRangeBodyWithMOQ(mainTrackName!, {
           startGroupId: startGroup,
           startObjectId: 0,
           endGroupId: endGroup,
@@ -1768,7 +1800,7 @@ function App() {
             </div>
 
             <div className="mp4-requester-content">
-              <h1 className="mp4-requester-title">SyncPlay: Synchronized VoD with MOQ</h1>
+              <h1 className="mp4-requester-title">MOQ-n-Roll: Live Sports Watch Parties</h1>
 
               {/* WebTransport Warning */}
               {!isWebTransportSupported && (
