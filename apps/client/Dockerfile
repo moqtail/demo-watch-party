@@ -1,16 +1,57 @@
-FROM node:alpine
+FROM node:22-alpine AS moqtail-builder
 
-WORKDIR /usr/src/app
+RUN apk --no-cache add git
 
-# Copy package files and install dependencies
+WORKDIR /moqtail
+
+RUN git init . && \
+    git remote add origin https://github.com/streaming-university/moqtail.git && \
+    git fetch --depth 1 origin datagram-support && \
+    git checkout datagram-support
+
+WORKDIR /moqtail/libs/moqtail-ts
+RUN npm install --no-audit --progress=false --ignore-scripts && \
+    npx tsup
+
+FROM node:22-alpine AS builder
+
+WORKDIR /usr/src/moqtail-ts
+
+COPY --from=moqtail-builder /moqtail/libs/moqtail-ts/package.json ./
+COPY --from=moqtail-builder /moqtail/libs/moqtail-ts/dist ./dist
+
+RUN npm install --no-audit --progress=false --omit=dev
+
+WORKDIR /app
+
 COPY package*.json ./
-RUN npm install --prefer-offline --no-audit --progress=false
 
-# Copy source code and build
+RUN sed -i 's|"moqtail-ts": "[^"]*"|"moqtail-ts": "file:/usr/src/moqtail-ts"|' package.json
+
+RUN npm install --no-audit --progress=false
+
 COPY . .
-RUN npm run build
+
+RUN npx vite build
+
+FROM nginx:alpine
+
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+# Custom nginx config for SPA routing
+RUN echo 'server { \
+    listen 4173; \
+    root /usr/share/nginx/html; \
+    index index.html; \
+    location / { \
+        try_files $uri $uri/ /index.html; \
+    } \
+    location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2)$ { \
+        expires 1y; \
+        add_header Cache-Control "public, immutable"; \
+    } \
+}' > /etc/nginx/conf.d/default.conf
 
 EXPOSE 4173
 
-# Start the application in preview mode, accessible from any host
-CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0"]
+CMD ["nginx", "-g", "daemon off;"]

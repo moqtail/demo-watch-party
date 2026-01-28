@@ -1,18 +1,25 @@
-FROM node:alpine
+FROM node:22-alpine AS builder
 
-# Set working directory
-WORKDIR /usr/src/app
+WORKDIR /app
 
-# Copy package files and install dependencies
 COPY package*.json ./
-RUN npm install --prefer-offline --no-audit --progress=false
+RUN npm install --no-audit --progress=false
 
-# Copy application source
 COPY . .
 RUN npm run build
 
-# Expose application port
+FROM node:22-alpine
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm install --no-audit --progress=false --omit=dev
+
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/src/appsettings.json ./dist/
+
 EXPOSE 8080
 
-# Start the application
-CMD ["npm", "run", "start"]
+USER node
+
+CMD ["node", "dist/server.js"]

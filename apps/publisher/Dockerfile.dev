@@ -1,0 +1,25 @@
+# Development Dockerfile with cargo-watch for hot reload
+FROM rust:alpine
+
+WORKDIR /usr/src/app
+
+# Install build dependencies (Alpine)
+RUN apk add --no-cache musl-dev openssl-dev pkgconf
+
+# Install cargo-watch for hot reload
+RUN cargo install cargo-watch
+
+# Copy manifest file for dependency caching
+COPY Cargo.toml ./
+
+# Create dummy src to pre-compile dependencies
+RUN mkdir src && echo "fn main() {}" > src/main.rs && \
+    cargo build 2>/dev/null || true && \
+    rm -rf src
+
+# Copy actual source (will be overwritten by volume mount)
+COPY . .
+
+# Force rebuild on start by touching source files (fixes volume mount timing issues)
+# Then use cargo-watch for hot reload during development
+CMD ["sh", "-c", "touch src/*.rs Cargo.toml && cargo build && cargo watch -c -w src -w Cargo.toml -x 'run -- source.mp4'"]
