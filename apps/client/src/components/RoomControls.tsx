@@ -192,7 +192,7 @@ export function RoomControls({
             <br />
             Commit ID:{' '}
             <a
-              href={`https://github.com/moqtail/demo-watchplay/commit/${import.meta.env.VITE_GIT_COMMIT}`}
+              href={`https://github.com/moqtail/demo-watch-party/commit/${import.meta.env.VITE_GIT_COMMIT}`}
               target="_blank"
               rel="noopener noreferrer"
               className="github-link"
