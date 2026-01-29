@@ -64,11 +64,24 @@ export class SyncPlayService {
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
       try {
-        //console.log('[SyncPlay] Connecting to:', this.config.wsUrl);
+        // If already connected, resolve immediately
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          console.log('[SyncPlay] Already connected');
+          resolve();
+          return;
+        }
+
+        // Close any existing connection that's not open
+        if (this.ws) {
+          this.ws.close();
+          this.ws = null;
+        }
+
+        console.log('[SyncPlay] Connecting to:', this.config.wsUrl);
         this.ws = new WebSocket(this.config.wsUrl);
 
         this.ws.onopen = () => {
-          //console.log('[SyncPlay] Connected to sync server');
+          console.log('[SyncPlay] Connected to sync server');
           this.shouldReconnect = true;
 
           if (this.lastJoinMessage) {
@@ -118,7 +131,13 @@ export class SyncPlayService {
       this.ws = null;
     }
     this.lastJoinMessage = null;
-    //console.log('[SyncPlay] Disconnected');
+    console.log('[SyncPlay] Disconnected and cleared room state');
+  }
+
+  // Method to clear just the room state without disconnecting
+  clearRoomState(): void {
+    this.lastJoinMessage = null;
+    console.log('[SyncPlay] Room state cleared');
   }
 
   joinRoom(

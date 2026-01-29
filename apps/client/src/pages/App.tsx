@@ -126,6 +126,7 @@ function App() {
   const [userRole, setUserRole] = useState<UserRole | null>(null)
   const [roomState, setRoomState] = useState<RoomStateMessage | null>(null)
   const [isConnected, setIsConnected] = useState(false)
+  const [isWsConnected, setIsWsConnected] = useState(false) // Track WebSocket connection status
   const initialPlaybackStateRef = useRef<{ timestamp: number; isPlaying: boolean } | null>(null)
 
   // Playback info display
@@ -750,10 +751,12 @@ function App() {
 
     service.connect().then(() => {
       //console.log('[App] Connected to sync server, requesting config and rooms')
+      setIsWsConnected(true)
       service.requestConfig()
       service.requestRoomsList()
     }).catch((error) => {
       console.error('[App] Failed to connect to sync server:', error)
+      setIsWsConnected(false)
     })
 
     service.onRoomState((state) => {
@@ -896,6 +899,20 @@ function App() {
       return
     }
 
+    // Check if WebSocket is connected, if not wait for reconnection
+    if (!syncService.isConnected()) {
+      console.log('[App] Sync service not connected, waiting for reconnection...')
+      try {
+        await syncService.connect()
+        // Wait a bit for connection to stabilize
+        await new Promise(resolve => setTimeout(resolve, 100))
+      } catch (err) {
+        console.error('[App] Failed to reconnect:', err)
+        alert('Connection lost. Please refresh the page.')
+        return
+      }
+    }
+
     try {
       setRequestState({ isLoading: true, error: null })
 
@@ -1018,10 +1035,28 @@ function App() {
     mediaSourceRef.current = null
     sourceBufferRef.current = null
     hasJumpedAheadRef.current = false
+    nextGroupRef.current = 1
+    bufferedRangesRef.current.clear()
+    appendQueueRef.current = []
+    appendingRef.current = false
+    leaderPositionRef.current = null
+    initialPlaybackStateRef.current = null
+
+    // Clear muted/unsubscribed participant states
+    setMutedParticipants(new Set())
+    setVideoUnsubscribedParticipants(new Set())
+    setExpandedParticipantId(null)
 
     setUserRole(null)
     setRoomState(null)
     setIsIndependentMode(false)
+    setIsConnected(false) // <--- Reset room connection state
+    setIsWsConnected(false) // <--- Reset WebSocket connection state
+    setMainTrackName(null) // <--- Clear the main track name
+
+    // Navigate back to lobby immediately (before reconnect)
+    setCurrentPage('lobby')
+    setCurrentRoomId(null)
 
     // Disconnect and reconnect to properly leave the room on the server
     // disconnect() will close the WebSocket, which triggers the server's disconnect handler
@@ -1029,20 +1064,19 @@ function App() {
     if (syncService) {
       syncService.disconnect()
       // Reconnect after a short delay
-      setTimeout(() => {
-        syncService.connect().then(() => {
-          //console.log('[App] Reconnected after leaving room')
+      setTimeout(async () => {
+        try {
+          await syncService.connect()
+          console.log('[App] Reconnected after leaving room')
+          setIsWsConnected(true) // <--- Mark WebSocket as connected
           handleRequestConfig()
           handleRequestRooms()
-        }).catch(err => {
+        } catch (err) {
           console.error('[App] Failed to reconnect:', err)
-        })
-      }, 100)
+          setIsWsConnected(false)
+        }
+      }, 200)
     }
-
-    // Navigate back to lobby
-    setCurrentPage('lobby')
-    setCurrentRoomId(null)
   }, [videoUrl, syncService, handleRequestConfig, handleRequestRooms])
 
   const handleToggleIndependentMode = useCallback(() => {
@@ -1857,7 +1891,7 @@ function App() {
                 onRequestConfig={handleRequestConfig}
                 rooms={rooms}
                 config={serverConfig}
-                disabled={requestState.isLoading || !syncService || !isWebTransportSupported}
+                disabled={requestState.isLoading || !syncService || !isWsConnected || !isWebTransportSupported}
               />
             </div>
           </div>
