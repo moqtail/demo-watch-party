@@ -32,6 +32,7 @@ interface UseSyncPlaybackProps {
   timeToObject: (time: number) => number;
   onSyncRequired?: (targetTime: number, targetGroup: number) => void;
   isIndependentMode?: boolean;
+  isLive?: boolean;
 }
 
 export function useSyncPlayback({
@@ -43,6 +44,7 @@ export function useSyncPlayback({
   timeToObject,
   onSyncRequired,
   isIndependentMode: isDecoupledPlayback = false,
+  isLive = false,
 }: UseSyncPlaybackProps) {
   const lastSyncTimeRef = useRef<number>(0);
   const syncDeltaRef = useRef<number>(0);
@@ -62,15 +64,15 @@ export function useSyncPlayback({
   // Reset playback rate when role changes or decoupling happens
   useEffect(() => {
     const video = videoRef.current;
-    if (video && (role === 'leader' || isDecoupledPlayback)) {
+    if (video && (role === 'leader' || isDecoupledPlayback || isLive)) {
       video.playbackRate = 1.0;
     }
-  }, [role, isDecoupledPlayback, videoRef]);
+  }, [role, isDecoupledPlayback, isLive, videoRef]);
 
   const handleSyncUpdate = useCallback(
     (message: SyncUpdateMessage) => {
       const video = videoRef.current;
-      if (!video || isDecoupledPlayback) return;
+      if (!video || isDecoupledPlayback || isLive) return;
 
       const leaderTime = message.timestamp;
       const currentTime = video.currentTime;
@@ -145,13 +147,13 @@ export function useSyncPlayback({
         video.playbackRate = 1.0; // Reset rate on pause
       }
     },
-    [videoRef, onSyncRequired, isDecoupledPlayback, deadzoneSeconds, pacingRate]
+    [videoRef, onSyncRequired, isDecoupledPlayback, isLive, deadzoneSeconds, pacingRate]
   );
 
   const handlePlaybackControl = useCallback(
     (message: PlaybackControlMessage) => {
       const video = videoRef.current;
-      if (!video || isDecoupledPlayback) return;
+      if (!video || isDecoupledPlayback || isLive) return;
 
       // console.log(`[SyncPlayback] Follower: Playback control - ${message.action}`);
 
@@ -182,13 +184,13 @@ export function useSyncPlayback({
           break;
       }
     },
-    [videoRef, onSyncRequired, isDecoupledPlayback]
+    [videoRef, onSyncRequired, isDecoupledPlayback, isLive]
   );
 
   useEffect(() => {
     //console.log(`[SyncPlayback] Leader broadcast effect - syncService: ${!!syncService}, role: ${role}, video: ${!!videoRef.current}`);
 
-    if (!syncService || role !== 'leader') return;
+    if (!syncService || role !== 'leader' || isLive) return;
 
     const broadcastPosition = () => {
       const video = videoRef.current;
@@ -220,10 +222,10 @@ export function useSyncPlayback({
         //console.log('[SyncPlayback] Leader stopped broadcasting');
       }
     };
-  }, [syncService, role, videoRef, syncConfig, timeToGroup, timeToObject]);
+  }, [syncService, role, videoRef, syncConfig, timeToGroup, timeToObject, isLive]);
 
   useEffect(() => {
-    if (!syncService || role !== 'leader' || !videoRef.current) return;
+    if (!syncService || role !== 'leader' || !videoRef.current || isLive) return;
 
     const video = videoRef.current;
 
@@ -266,7 +268,7 @@ export function useSyncPlayback({
       video.removeEventListener('pause', handlePause);
       video.removeEventListener('seeking', handleSeeking);
     };
-  }, [syncService, role, videoRef, timeToGroup, timeToObject]);
+  }, [syncService, role, videoRef, timeToGroup, timeToObject, isLive]);
 
   useEffect(() => {
     if (!syncService || role !== 'follower') return;
