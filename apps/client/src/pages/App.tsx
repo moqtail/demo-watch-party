@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useState, useRef, useCallback } from 'react'
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import { Eye, EyeOff, Volume2, VolumeX, Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, Info } from 'lucide-react'
 import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
@@ -87,6 +87,10 @@ function App() {
   const hasAutoSubscribedRef = useRef(false)
 
   const [mainTrackName, setMainTrackName] = useState<FullTrackName | null>(null)
+
+  const isLive = useMemo(() => {
+    return mainTrackName?.namespace.fields[0].toUtf8().includes('live') ?? false
+  }, [mainTrackName])
 
   // Track which peers we are currently subscribed to
   const subscriptionsRef = useRef<Set<string>>(new Set());
@@ -740,6 +744,7 @@ function App() {
     timeToObject,
     onSyncRequired: handleSyncRequired,
     isIndependentMode,
+    isLive,
   })
 
   // ============ SYNC & ROOM MANAGEMENT ============
@@ -1508,7 +1513,7 @@ function App() {
             if (isLive) {
               console.log('[App] Live track detected');
               (async () => {
-                const initData = getLiveTrackInitData(true);
+                const initData = getLiveTrackInitData();
                 enqueueAppend(initData);
 
                 await subscribeToTrack(fullTrackName, (payload) => {
@@ -1810,10 +1815,10 @@ function App() {
     }
   }, [videoUrl, userRole])
 
-  // Auto-play for leader after joining
+  // Auto-play for leader after joining (and for all users in live mode)
   useEffect(() => {
     const video = videoRef.current
-    if (!video || !videoUrl || userRole !== 'leader') return
+    if (!video || !videoUrl || (userRole !== 'leader' && !isLive)) return
 
     const autoPlay = () => {
       // Wait for enough data to be buffered
@@ -1846,7 +1851,7 @@ function App() {
     }
 
     autoPlay()
-  }, [videoUrl, userRole, settings.autoPlayDelayMs])
+  }, [videoUrl, userRole, isLive, settings.autoPlayDelayMs])
 
   useEffect(() => {
     return () => {
