@@ -459,7 +459,7 @@ export const subscribeToPeer = async (
   try {
     const res = await client.subscribe({
       fullTrackName,
-      priority: 1,
+      priority: 64,
       groupOrder: GroupOrder.Original,
       forward: true,
       filterType: FilterType.NextGroupStart, // Start from latest group (live)
@@ -561,7 +561,7 @@ export const subscribeToChat = async (
   try {
     const res = await client.subscribe({
       fullTrackName,
-      priority: 0,
+      priority: 16,
       groupOrder: GroupOrder.Original,
       filterType: FilterType.LatestObject, // Get latest messages
       forward: true,
@@ -691,7 +691,7 @@ export const subscribeToAudioDatagrams = async (
     // Subscribe to the audio track (tells relay we want this track)
     const res = await client.subscribe({
       fullTrackName,
-      priority: 1,
+      priority: 32,
       groupOrder: GroupOrder.Original,
       filterType: FilterType.NextGroupStart,
       forward: true,
