@@ -111,6 +111,7 @@ function App() {
   const subscriberOperationQueues = useRef<Record<string, Promise<void>>>({});
 
   const toggleQueue = useRef(new KeyedPromiseQueue());
+  const localActionQueue = useRef(new KeyedPromiseQueue());
 
   // State for chat
   const [isChatOpen, setIsChatOpen] = useState(true);
@@ -269,10 +270,10 @@ function App() {
               console.warn("Already subscribed, skipping")
               return
             }
-            
+
             console.log(`[App] Calling subscribeToPeer for ${videoTrackName}`)
             const cleanup = await subscribeToPeer(videoTrackName, canvas)
-            
+
 
             subscriptionCleanupsRef.current[participantId] = cleanup
 
@@ -1122,19 +1123,23 @@ function App() {
   const handleToggleCamera = useCallback(async () => {
     if (!currentRoomId || !roomState?.userId) return
 
-    try {
-      if (isCameraOn) {
+    await localActionQueue.current.add('local-camera', async () => {
+
+      const isPublishing = !!videoPublisherRef.current
+      if (isPublishing) {
         // Stop camera
         if (videoPublisherRef.current) {
           await videoPublisherRef.current.stop()
           videoPublisherRef.current = null
         }
 
-        // Stop video track only
+        // Stop video track
         if (localStreamRef.current) {
           localStreamRef.current.getVideoTracks().forEach(track => {
             track.stop();
+            localStreamRef.current?.removeTrack(track)
           })
+          localStreamRef.current = null
         }
 
         // Clear local video preview
@@ -1145,44 +1150,45 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.log('[App] Camera stopped')
-        const currentMicState = isMicOn;
-        setTimeout(() => sendMediaStateUpdate(false, currentMicState), 100)
+        sendMediaStateUpdate(false, isMicOn);
       } else {
-        // Start camera - connect to relay with dedicated publisher client
-        const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
+        try {
+          // Start camera - connect to relay with dedicated publisher client
+          const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
 
-        // Get video stream (keep audio if already active)
-        // Check if we have live video tracks (not just existing but stopped/ended ones)
-        let stream = localStreamRef.current
-        const hasLiveVideoTrack = stream?.getVideoTracks().some(t => t.readyState === 'live')
+          const stream = await getUserMediaStream(true, isMicOn);
+          localStreamRef.current = stream;
 
-        if (!stream || !hasLiveVideoTrack) {
-          console.log('[App] Getting fresh video stream (no live video tracks)')
-          stream = await getUserMediaStream(true, isMicOn)
-          localStreamRef.current = stream
+          // Set local video preview
+          if (localVideoRef.current) {
+            localVideoRef.current.srcObject = stream
+          }
+
+          // Generate track name and start publishing
+          const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
+          videoTrackNameRef.current = trackPath
+          videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
+
+          setIsCameraOn(true)
+          setTimeout(() => sendMediaStateUpdate(true, isMicOn), 100)
+          console.log('[App] Camera started, publishing to:', trackPath)
         }
+        catch (error) {
+          console.error('[App] Failed to start camera:', error)
 
-        // Set local video preview
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream
+          // Cleanup on failure
+          if (localStreamRef.current) {
+            localStreamRef.current.getVideoTracks().forEach(t => t.stop())
+            localStreamRef.current = null
+          }
+          setIsCameraOn(false)
         }
-
-        // Generate track name and start publishing
-        const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
-        videoTrackNameRef.current = trackPath
-        videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
-
-        setIsCameraOn(true)
-        const currentMicState = isMicOn;
-        setTimeout(() => sendMediaStateUpdate(true, currentMicState), 100)
-        console.log('[App] Camera started, publishing to:', trackPath)
       }
 
       // Send media state update after state change
       // setTimeout(() => sendMediaStateUpdate(), 100)
-    } catch (error) {
-      console.error('[App] Error toggling camera:', error)
-    }
+
+    })
   }, [currentRoomId, roomState?.userId, isCameraOn, isMicOn, sendMediaStateUpdate])
 
   const handleToggleMic = useCallback(async () => {
