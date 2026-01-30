@@ -54,6 +54,8 @@ import {
   FullTrackName
 } from 'moqtail-ts/model'
 
+import { KeyedPromiseQueue } from '../util/promiseQueue'
+
 const MSE_MIME = 'video/mp4; codecs="avc1.64001F, mp4a.40.2"'
 const MSE_MIME_LIVE = 'video/mp4; codecs="avc1.42C01E, mp4a.40.2"'
 //const MSE_MIME_LIVE = 'video/mp4; codecs="avc1.42C01E"'
@@ -107,6 +109,9 @@ function App() {
   const publisherSessionInitialized = useRef(false);
 
   const subscriberOperationQueues = useRef<Record<string, Promise<void>>>({});
+
+  const toggleQueue = useRef(new KeyedPromiseQueue());
+  const localActionQueue = useRef(new KeyedPromiseQueue());
 
   // State for chat
   const [isChatOpen, setIsChatOpen] = useState(true);
@@ -237,53 +242,55 @@ function App() {
 
   // Toggle local video subscription for a remote participant (unsubscribes/subscribes to video)
   const toggleVideoSubscription = useCallback(async (participantId: string) => {
-    const isUnsubscribed = videoUnsubscribedParticipants.has(participantId)
+    await toggleQueue.current.add(participantId, async () => {
 
-    if (isUnsubscribed) {
-      // Currently unsubscribed, need to resubscribe to video
-      console.log(`[App] Resubscribing to video for participant ${participantId}`)
+      const isUnsubscribed = videoUnsubscribedParticipants.has(participantId)
 
-      // Find participant to get video track name
-      const participant = participants.find(p => p.id === participantId)
-      const videoTrackName = participant?.videoTrackName || `watchparty/${currentRoomId}/${participantId}/video`
+      if (isUnsubscribed) {
+        // Currently unsubscribed, need to resubscribe to video
+        console.log(`[App] Resubscribing to video for participant ${participantId}`)
 
-      // First, update state to show canvas (so it gets rendered and ref becomes available)
-      setVideoUnsubscribedParticipants(prev => {
-        const newSet = new Set(prev)
-        newSet.delete(participantId)
-        return newSet
-      })
+        // Find participant to get video track name
+        const participant = participants.find(p => p.id === participantId)
+        const videoTrackName = participant?.videoTrackName || `watchparty/${currentRoomId}/${participantId}/video`
 
-      // Wait a brief moment for React to render the canvas
-      await new Promise(resolve => setTimeout(resolve, 50))
+        // First, update state to show canvas (so it gets rendered and ref becomes available)
+        setVideoUnsubscribedParticipants(prev => {
+          const newSet = new Set(prev)
+          newSet.delete(participantId)
+          return newSet
+        })
 
-      const canvas = remoteCanvasRefs.current[participantId]
-      console.log(`[App] Track name: ${videoTrackName}, Canvas exists: ${!!canvas}`)
+        const canvas = remoteCanvasRefs.current[participantId]
+        console.log(`[App] Track name: ${videoTrackName}, Canvas exists: ${!!canvas}`)
 
-      if (videoTrackName && canvas) {
-        try {
-          // Make sure subscriptionsRef doesn't block us
-          subscriptionsRef.current.delete(participantId)
+        if (videoTrackName && canvas) {
+          try {
+            if (subscriptionCleanupsRef.current[participantId]) {
+              console.warn("Already subscribed, skipping")
+              return
+            }
 
-          // Reset canvas - create fresh context
-          const width = canvas.width || 640
-          const height = canvas.height || 360
-          canvas.width = width
-          canvas.height = height
+            console.log(`[App] Calling subscribeToPeer for ${videoTrackName}`)
+            const cleanup = await subscribeToPeer(videoTrackName, canvas)
 
-          // Mark as subscribing before the async call
-          subscriptionsRef.current.add(participantId)
 
-          console.log(`[App] Calling subscribeToPeer for ${videoTrackName}`)
-          const cleanup = await subscribeToPeer(videoTrackName, canvas)
-          subscriptionCleanupsRef.current[participantId] = cleanup
+            subscriptionCleanupsRef.current[participantId] = cleanup
 
-          console.log(`[App] Video resubscription established for ${participantId}`)
-        } catch (error) {
-          console.error(`[App] Failed to resubscribe to video for ${participantId}:`, error)
-          // Remove from subscriptionsRef on failure
-          subscriptionsRef.current.delete(participantId)
-          // Revert state on failure
+
+            console.log(`[App] Video resubscription established for ${participantId}`)
+          } catch (error) {
+            console.error(`[App] Failed to resubscribe to video for ${participantId}:`, error)
+            // Revert state on failure
+            setVideoUnsubscribedParticipants(prev => {
+              const newSet = new Set(prev)
+              newSet.add(participantId)
+              return newSet
+            })
+          }
+        } else {
+          console.error(`[App] Missing trackName (${videoTrackName}) or canvas (${!!canvas}) for resubscription to ${participantId}`)
+          // Revert state if canvas not found
           setVideoUnsubscribedParticipants(prev => {
             const newSet = new Set(prev)
             newSet.add(participantId)
@@ -291,47 +298,37 @@ function App() {
           })
         }
       } else {
-        console.error(`[App] Missing trackName (${videoTrackName}) or canvas (${!!canvas}) for resubscription to ${participantId}`)
-        // Revert state if canvas not found
+        // Currently subscribed, need to unsubscribe from video
+        console.log(`[App] Unsubscribing from video for participant ${participantId}`)
+
+        const videoCleanup = subscriptionCleanupsRef.current[participantId]
+        if (videoCleanup) {
+          console.log(`[App] Calling cleanup function for ${participantId}`)
+          videoCleanup()
+          delete subscriptionCleanupsRef.current[participantId]
+          console.log(`[App] Video unsubscribed for ${participantId}`)
+        } else {
+          console.log(`[App] No cleanup function found for ${participantId}`)
+        }
+
+        // Clear the canvas with gray background
+        const canvas = remoteCanvasRefs.current[participantId]
+        if (canvas) {
+          const ctx = canvas.getContext('2d')
+          if (ctx) {
+            ctx.fillStyle = '#1f2937' // Gray background like video off
+            ctx.fillRect(0, 0, canvas.width, canvas.height)
+          }
+        }
+
+        // Update UI state after cleanup
         setVideoUnsubscribedParticipants(prev => {
           const newSet = new Set(prev)
           newSet.add(participantId)
           return newSet
         })
       }
-    } else {
-      // Currently subscribed, need to unsubscribe from video
-      console.log(`[App] Unsubscribing from video for participant ${participantId}`)
-
-      const videoCleanup = subscriptionCleanupsRef.current[participantId]
-      if (videoCleanup) {
-        console.log(`[App] Calling cleanup function for ${participantId}`)
-        videoCleanup()
-        delete subscriptionCleanupsRef.current[participantId]
-        // Also remove from subscriptionsRef to allow resubscription later
-        subscriptionsRef.current.delete(participantId)
-        console.log(`[App] Video unsubscribed for ${participantId}`)
-      } else {
-        console.log(`[App] No cleanup function found for ${participantId}`)
-      }
-
-      // Clear the canvas with gray background
-      const canvas = remoteCanvasRefs.current[participantId]
-      if (canvas) {
-        const ctx = canvas.getContext('2d')
-        if (ctx) {
-          ctx.fillStyle = '#1f2937' // Gray background like video off
-          ctx.fillRect(0, 0, canvas.width, canvas.height)
-        }
-      }
-
-      // Update UI state after cleanup
-      setVideoUnsubscribedParticipants(prev => {
-        const newSet = new Set(prev)
-        newSet.add(participantId)
-        return newSet
-      })
-    }
+    })
   }, [videoUnsubscribedParticipants, participants, currentRoomId])
 
   // ============ UTILITY FUNCTIONS ============
@@ -1126,19 +1123,23 @@ function App() {
   const handleToggleCamera = useCallback(async () => {
     if (!currentRoomId || !roomState?.userId) return
 
-    try {
-      if (isCameraOn) {
+    await localActionQueue.current.add('local-camera', async () => {
+
+      const isPublishing = !!videoPublisherRef.current
+      if (isPublishing) {
         // Stop camera
         if (videoPublisherRef.current) {
           await videoPublisherRef.current.stop()
           videoPublisherRef.current = null
         }
 
-        // Stop video track only
+        // Stop video track
         if (localStreamRef.current) {
           localStreamRef.current.getVideoTracks().forEach(track => {
             track.stop();
+            localStreamRef.current?.removeTrack(track)
           })
+          localStreamRef.current = null
         }
 
         // Clear local video preview
@@ -1149,44 +1150,45 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.log('[App] Camera stopped')
-        const currentMicState = isMicOn;
-        setTimeout(() => sendMediaStateUpdate(false, currentMicState), 100)
+        sendMediaStateUpdate(false, isMicOn);
       } else {
-        // Start camera - connect to relay with dedicated publisher client
-        const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
+        try {
+          // Start camera - connect to relay with dedicated publisher client
+          const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
 
-        // Get video stream (keep audio if already active)
-        // Check if we have live video tracks (not just existing but stopped/ended ones)
-        let stream = localStreamRef.current
-        const hasLiveVideoTrack = stream?.getVideoTracks().some(t => t.readyState === 'live')
+          const stream = await getUserMediaStream(true, isMicOn);
+          localStreamRef.current = stream;
 
-        if (!stream || !hasLiveVideoTrack) {
-          console.log('[App] Getting fresh video stream (no live video tracks)')
-          stream = await getUserMediaStream(true, isMicOn)
-          localStreamRef.current = stream
+          // Set local video preview
+          if (localVideoRef.current) {
+            localVideoRef.current.srcObject = stream
+          }
+
+          // Generate track name and start publishing
+          const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
+          videoTrackNameRef.current = trackPath
+          videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
+
+          setIsCameraOn(true)
+          setTimeout(() => sendMediaStateUpdate(true, isMicOn), 100)
+          console.log('[App] Camera started, publishing to:', trackPath)
         }
+        catch (error) {
+          console.error('[App] Failed to start camera:', error)
 
-        // Set local video preview
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream
+          // Cleanup on failure
+          if (localStreamRef.current) {
+            localStreamRef.current.getVideoTracks().forEach(t => t.stop())
+            localStreamRef.current = null
+          }
+          setIsCameraOn(false)
         }
-
-        // Generate track name and start publishing
-        const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
-        videoTrackNameRef.current = trackPath
-        videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
-
-        setIsCameraOn(true)
-        const currentMicState = isMicOn;
-        setTimeout(() => sendMediaStateUpdate(true, currentMicState), 100)
-        console.log('[App] Camera started, publishing to:', trackPath)
       }
 
       // Send media state update after state change
       // setTimeout(() => sendMediaStateUpdate(), 100)
-    } catch (error) {
-      console.error('[App] Error toggling camera:', error)
-    }
+
+    })
   }, [currentRoomId, roomState?.userId, isCameraOn, isMicOn, sendMediaStateUpdate])
 
   const handleToggleMic = useCallback(async () => {
