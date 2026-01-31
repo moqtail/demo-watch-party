@@ -2209,15 +2209,6 @@ function App() {
                       </div>
                     )
                   })()}
-
-                  {/* Info Card */}
-                  <div className="video-info-card">
-                    <InfoCard title="About This Demo">
-                      <p>This is a synchronized watch party demo using MOQ (Media over QUIC) protocol.</p>
-                      <p><strong>Leader:</strong> Controls playback for all viewers</p>
-                      <p><strong>Follower:</strong> Syncs to leader's playback position</p>
-                    </InfoCard>
-                  </div>
                 </div>
               )}
             </div>
