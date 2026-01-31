@@ -32,6 +32,8 @@ RUN npm install --no-audit --progress=false
 
 COPY . .
 
+ARG VITE_GIT_COMMIT
+ENV VITE_GIT_COMMIT=$VITE_GIT_COMMIT
 RUN npx vite build
 
 FROM nginx:alpine
