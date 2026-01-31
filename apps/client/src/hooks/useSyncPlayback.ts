@@ -121,7 +121,7 @@ export function useSyncPlayback({
             }
           } else {
             // We are BEHIND -> Speed up
-            const MIN_BUFFER_FOR_SPEEDUP = 1.5;
+            const MIN_BUFFER_FOR_SPEEDUP = 0.2;
             let bufferAhead = 0;
             const buffered = video.buffered;
             for (let i = 0; i < buffered.length; i++) {
