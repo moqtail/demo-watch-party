@@ -277,7 +277,7 @@ export async function startVideoPublisher(
         if (result.done) break;
 
         const frame = result.value as VideoFrame;
-        const insertKeyframe = frameCounter % 50 === 0;
+        const insertKeyframe = frameCounter % 12 === 0;
 
         if (videoEncoder && videoEncoder.state === 'configured') {
           videoEncoder.encode(frame, { keyFrame: insertKeyframe });
