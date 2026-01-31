@@ -121,10 +121,31 @@ export function useSyncPlayback({
             }
           } else {
             // We are BEHIND -> Speed up
-            const targetRate = 1.0 + pacingRate;
-            if (Math.abs(video.playbackRate - targetRate) > 0.01) {
-              console.log(`[SyncPlayback] Zone 2 (PACE): Behind by ${delta.toFixed(3)}s. Speeding to ${targetRate.toFixed(2)}x`);
-              video.playbackRate = targetRate;
+            const MIN_BUFFER_FOR_SPEEDUP = 1.5;
+            let bufferAhead = 0;
+            const buffered = video.buffered;
+            for (let i = 0; i < buffered.length; i++) {
+              // Find the time range that contains the current playhead
+              if (video.currentTime >= buffered.start(i) && video.currentTime <= buffered.end(i)) {
+                bufferAhead = buffered.end(i) - video.currentTime;
+                break;
+              }
+            }
+
+            if (bufferAhead < MIN_BUFFER_FOR_SPEEDUP) {
+              // Buffer is too empty to risk speeding up
+              if (video.playbackRate !== 1.0) {
+                console.log(`[SyncPlayback] Zone 2 (PACE): Want to speed up, but buffer low (${bufferAhead.toFixed(2)}s). Holding 1.0x`);
+                video.playbackRate = 1.0;
+              }
+            }
+            else {
+              // Buffer is healthy, proceed with speed up
+              const targetRate = 1.0 + pacingRate;
+              if (Math.abs(video.playbackRate - targetRate) > 0.01) {
+                console.log(`[SyncPlayback] Zone 2 (PACE): Behind by ${delta.toFixed(3)}s. Buffer OK (${bufferAhead.toFixed(2)}s). Speeding to ${targetRate.toFixed(2)}x`);
+                video.playbackRate = targetRate;
+              }
             }
           }
         }
