@@ -568,7 +568,7 @@ export const subscribeToChat = async (
     });
 
     if (res instanceof SubscribeError) {
-      throw new Error(`Chat Subscribe refused: ${res}`);
+      throw new Error(`Chat Subscribe refused: ${res.errorCode} - ${res.errorReason.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
