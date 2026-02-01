@@ -732,7 +732,7 @@ function App() {
   }, [settings.syncMaxAllowedDriftMs, userRole, settings.fetchAheadSeconds, settings.groupsPerSecond])
 
 
-  const { syncDelta, downloadDeltaLogs } = useSyncPlayback({
+  const { syncDelta } = useSyncPlayback({
     syncService,
     role: userRole,
     videoRef,
@@ -1944,23 +1944,14 @@ function App() {
                 />
               </div>
               <div className="header-right">
-                {userRole === 'follower' && !isIndependentMode && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleToggleIndependentMode}
-                      className="header-btn"
-                    >
-                      Standalone Playback
-                    </button>
-                    <button
-                      type="button"
-                      onClick={downloadDeltaLogs}
-                      className="header-btn"
-                    >
-                      Download Logs
-                    </button>
-                  </>
+                {userRole === 'follower' && !isIndependentMode && !isLive && (
+                  <button
+                    type="button"
+                    onClick={handleToggleIndependentMode}
+                    className="header-btn"
+                  >
+                    Standalone Playback
+                  </button>
                 )}
                 {isIndependentMode && (
                   <button
