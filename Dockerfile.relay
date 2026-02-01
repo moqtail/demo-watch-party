@@ -5,7 +5,7 @@ RUN apk add --no-cache git musl-dev
 WORKDIR /moqtail
 
 RUN git init . && \
-    git remote add origin https://github.com/streaming-university/moqtail.git && \
+    git remote add origin https://github.com/moqtail/moqtail.git && \
     git fetch --depth 1 origin datagram-support && \
     git checkout datagram-support
 
