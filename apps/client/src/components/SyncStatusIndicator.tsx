@@ -36,6 +36,7 @@ interface SyncStatusIndicatorProps {
 
   minDriftMs?: number; // Minimum allowed drift in milliseconds
   maxDriftMs?: number; // Maximum allowed drift in milliseconds
+  isLive?: boolean;
 }
 
 export function SyncStatusIndicator({
@@ -55,6 +56,7 @@ export function SyncStatusIndicator({
 
   minDriftMs = 10,
   maxDriftMs = 5000,
+  isLive = false,
 }: SyncStatusIndicatorProps) {
   const [showSettings, setShowSettings] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
@@ -259,7 +261,7 @@ export function SyncStatusIndicator({
         )}
       </div>
 
-      {role === 'follower' && (
+      {role === 'follower' && !isLive && (
         <div
           style={{
             marginTop: '12px',
@@ -271,7 +273,7 @@ export function SyncStatusIndicator({
             color: '#856404',
           }}
         >
-          ℹ️ Playback controlled by leader. 
+          ℹ️ Playback controlled by leader.
           {Math.abs(syncDelta || 0) > deadzone && Math.abs(syncDelta || 0) < skipThreshold 
             ? <span> <strong>Adjusting speed</strong> to sync...</span>
             : <span> Controls disabled.</span>
