@@ -54,7 +54,7 @@ exec ffmpeg -hide_banner -loglevel warning \
     -b:v ${VIDEO_BITRATE:-2M} -bufsize ${VIDEO_BITRATE:-2M} -maxrate ${VIDEO_BITRATE:-2M} -minrate ${VIDEO_BITRATE:-2M} \
     -write_prft wallclock \
     -video_track_timescale 90000 \
-    -r 25 -g 50 -keyint_min 50 -force_key_frames "expr:gte(t,n_forced*2)" \
+    -r 25 -g 25 -keyint_min 25 -force_key_frames "expr:gte(t,n_forced*1)" \
     -profile:v baseline -level 3.0 \
     -sc_threshold:v 0 -streaming 1 -tune zerolatency \
     -frag_type duration -frag_duration 1 \

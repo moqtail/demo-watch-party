@@ -72,7 +72,7 @@ ffmpeg -hide_banner -loglevel quiet -probesize 10M -stream_loop -1 -re -i "$INPU
 	-write_prft wallclock \
 	-video_track_timescale 90000 \
 	-utc_timing_url "https://time.akamai.com/?iso" \
-	-framerate 25 -g 50 -keyint_min 50 -force_key_frames "expr:gte(t,n_forced*2)" \
+	-framerate 25 -g 25 -keyint_min 25 -force_key_frames "expr:gte(t,n_forced*1)" \
 	-profile:v baseline -level 3.0 \
 	-sc_threshold:v 0 -streaming 1 -tune zerolatency \
 	-frag_type duration -frag_duration 1 - \
