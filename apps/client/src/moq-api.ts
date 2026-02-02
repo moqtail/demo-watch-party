@@ -417,6 +417,15 @@ export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: (
   }
 }
 
+function isConfigChanged(oldConfig: Uint8Array | null, newConfig: Uint8Array): boolean {
+  if (!oldConfig) return true;
+  if (oldConfig.length !== newConfig.length) return true;
+  for (let i = 0; i < oldConfig.length; i++) {
+    if (oldConfig[i] !== newConfig[i]) return true;
+  }
+  return false;
+}
+
 export const subscribeToPeer = async (
   trackNameStr: string,
   canvas: HTMLCanvasElement
@@ -475,6 +484,8 @@ export const subscribeToPeer = async (
 
     const reader = res.stream.getReader();
 
+    let activeConfig: Uint8Array | null = null; // Store the current config
+
     // 3. Read Loop
     (async () => {
       try {
@@ -487,25 +498,40 @@ export const subscribeToPeer = async (
 
             const configHeader = headers.find((h) => ExtensionHeader.isVideoConfig(h));
             const isKey = headers.some((h) => ExtensionHeader.isVideoFrameMarking(h) && h.value === 1n);
+            const timestampHeader = headers.find((ts) => ExtensionHeader.isCaptureTimestamp(ts));
 
+            let chunkTimestamp = 0;
 
-
-            // 3. Configure Decoder if we found the config
-            if (!isConfigured && configHeader?.config) {
-              console.log('[moq-api] Found Video Config via ExtensionHeaders! Configuring...');
-              decoder.configure({
-                codec: 'avc1.42001f',
-                description: configHeader.config, // This is the typed Uint8Array
-                optimizeForLatency: true,
-              });
-              isConfigured = true;
+            if (timestampHeader && timestampHeader.timestamp != null) {
+              // Convert BigInt to Number and ms to microseconds (x1000) for WebCodecs standard
+              chunkTimestamp = Number(timestampHeader.timestamp) * 1000;
+            } else {
+              // Fallback: If header is missing, use old calculation (less accurate but prevents crash)
+              chunkTimestamp = Number(moqtObject.location.group) * 1000000 + Number(moqtObject.location.object) * 33000;
             }
 
-            if (isConfigured) {
+            // 3. Configure Decoder if we found the config
+            if (configHeader?.config) {
+              // Only reconfigure if the bytes are actually different
+              if (isConfigChanged(activeConfig, configHeader.config)) {
+                console.log('[moq-api] New Video Config detected. Configuring Decoder...');
+
+                decoder.configure({
+                  codec: 'avc1.42001f',
+                  description: configHeader.config,
+                  optimizeForLatency: true,
+                });
+
+                activeConfig = configHeader.config; // Update our record
+                isConfigured = true;
+              }
+            }
+
+            if (decoder.state === "configured") {
               const chunk = new EncodedVideoChunk({
                 // Use the Frame Marking header to identify keyframes accurately
                 type: isKey ? 'key' : 'delta',
-                timestamp: Number(moqtObject.location.group) * 1000000 + Number(moqtObject.location.object) * 33000,
+                timestamp: chunkTimestamp,
                 data: new Uint8Array(moqtObject.payload),
               });
 
@@ -519,13 +545,13 @@ export const subscribeToPeer = async (
         console.error('[moq-api] Error reading peer stream:', err);
       } finally {
         reader.releaseLock();
-        if (decoder.state !== 'closed') decoder.close();
       }
     })();
 
     // Return a cleanup function
     return () => {
       stop = true; // Stop the loop
+      if (decoder.state !== 'closed') decoder.close();
       if (subscriptionRequestId !== undefined) {
         console.log(`[moq-api] Unsubscribing from ID ${subscriptionRequestId}`);
         // Explicitly tell the server we are done

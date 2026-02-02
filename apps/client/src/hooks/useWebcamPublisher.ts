@@ -248,7 +248,7 @@ export async function startVideoPublisher(
           new Location(BigInt(session.videoGroupId), session.videoObjectId++),
           128,
           ObjectForwardingPreference.Subgroup,
-          BigInt(Date.now()),
+          0n,
           locHeaders.build(),
           frameData,
         );
@@ -524,7 +524,7 @@ export function sendChatMessage(roomId: string, userId: string, messageText: str
       new Location(BigInt(session.chatGroupId++), 0n), // New group for every message
       128,
       ObjectForwardingPreference.Subgroup,
-      BigInt(Date.now()),
+      0n,
       null,
       payload,
     );
