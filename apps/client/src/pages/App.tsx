@@ -34,7 +34,6 @@ import { useSyncPlayback } from '../hooks/useSyncPlayback'
 import { RoomControls } from '../components/RoomControls'
 import { SyncStatusIndicator } from '../components/SyncStatusIndicator'
 import Chat from '../components/Chat'
-import InfoCard from '../components/InfoCard'
 import {
   generateTrackName,
   startVideoPublisher,
@@ -200,7 +199,7 @@ function App() {
 
     if (isMuted) {
       // Currently muted, need to unmute (resubscribe to audio)
-      console.log(`[App] Unmuting participant ${participantId} - resubscribing to audio`)
+      console.debug(`[App] Unmuting participant ${participantId} - resubscribing to audio`)
 
       // Find participant to get audio track name
       const participant = participants.find(p => p.id === participantId)
@@ -210,7 +209,7 @@ function App() {
         try {
           const cleanup = await subscribeToAudioDatagrams(audioTrackName)
           audioSubscriptionCleanupsRef.current[participantId] = cleanup
-          console.log(`[App] Audio resubscription established for ${participantId}`)
+          console.debug(`[App] Audio resubscription established for ${participantId}`)
         } catch (error) {
           console.error(`[App] Failed to resubscribe to audio for ${participantId}:`, error)
         }
@@ -223,13 +222,13 @@ function App() {
       })
     } else {
       // Currently unmuted, need to mute (unsubscribe from audio)
-      console.log(`[App] Muting participant ${participantId} - unsubscribing from audio`)
+      console.debug(`[App] Muting participant ${participantId} - unsubscribing from audio`)
 
       const audioCleanup = audioSubscriptionCleanupsRef.current[participantId]
       if (audioCleanup) {
         audioCleanup()
         delete audioSubscriptionCleanupsRef.current[participantId]
-        console.log(`[App] Audio unsubscribed for ${participantId}`)
+        console.debug(`[App] Audio unsubscribed for ${participantId}`)
       }
 
       setMutedParticipants(prev => {
@@ -248,7 +247,7 @@ function App() {
 
       if (isUnsubscribed) {
         // Currently unsubscribed, need to resubscribe to video
-        console.log(`[App] Resubscribing to video for participant ${participantId}`)
+      console.debug(`[App] Resubscribing to video for participant ${participantId}`)
 
         // Find participant to get video track name
         const participant = participants.find(p => p.id === participantId)
@@ -262,7 +261,7 @@ function App() {
         })
 
         const canvas = remoteCanvasRefs.current[participantId]
-        console.log(`[App] Track name: ${videoTrackName}, Canvas exists: ${!!canvas}`)
+      console.debug(`[App] Track name: ${videoTrackName}, Canvas exists: ${!!canvas}`)
 
         if (videoTrackName && canvas) {
           try {
@@ -271,14 +270,13 @@ function App() {
               return
             }
 
-            console.log(`[App] Calling subscribeToPeer for ${videoTrackName}`)
+            console.debug(`[App] Calling subscribeToPeer for ${videoTrackName}`)
             const cleanup = await subscribeToPeer(videoTrackName, canvas)
 
 
             subscriptionCleanupsRef.current[participantId] = cleanup
 
-
-            console.log(`[App] Video resubscription established for ${participantId}`)
+          console.debug(`[App] Video resubscription established for ${participantId}`)
           } catch (error) {
             console.error(`[App] Failed to resubscribe to video for ${participantId}:`, error)
             // Revert state on failure
@@ -299,16 +297,16 @@ function App() {
         }
       } else {
         // Currently subscribed, need to unsubscribe from video
-        console.log(`[App] Unsubscribing from video for participant ${participantId}`)
+      console.debug(`[App] Unsubscribing from video for participant ${participantId}`)
 
         const videoCleanup = subscriptionCleanupsRef.current[participantId]
         if (videoCleanup) {
-          console.log(`[App] Calling cleanup function for ${participantId}`)
+        console.debug(`[App] Calling cleanup function for ${participantId}`)
           videoCleanup()
           delete subscriptionCleanupsRef.current[participantId]
-          console.log(`[App] Video unsubscribed for ${participantId}`)
+          console.debug(`[App] Video unsubscribed for ${participantId}`)
         } else {
-          console.log(`[App] No cleanup function found for ${participantId}`)
+        console.debug(`[App] No cleanup function found for ${participantId}`)
         }
 
         // Clear the canvas with gray background
@@ -359,19 +357,19 @@ function App() {
   const handleRemoteSubscription = useCallback(async (userId: string, trackName: string, canvas: HTMLCanvasElement) => {
 
     if (subscriptionsRef.current.has(userId)) {
-      console.log(`[App] Already subscribed to ${userId}, skipping`);
+      console.debug(`[App] Already subscribed to ${userId}, skipping`);
       return;
     }
 
     try {
-      console.log(`[App] Starting subscription for user ${userId} on track ${trackName}`);
+      console.debug(`[App] Starting subscription for user ${userId} on track ${trackName}`);
       subscriptionsRef.current.add(userId);
 
       // Call the API function we just wrote
       const cleanup = await subscribeToPeer(trackName, canvas);
       // Store cleanup
       subscriptionCleanupsRef.current[userId] = cleanup;
-      console.log(`[App] Subscription successful for ${userId}`);
+      console.debug(`[App] Subscription successful for ${userId}`);
 
     } catch (err) {
       console.error(`[App] Failed to subscribe to ${userId}:`, err);
@@ -384,7 +382,7 @@ function App() {
     if (roomState?.roomId && roomState?.userId && !publisherSessionInitialized.current) {
       const init = async () => {
         try {
-          console.log('[App] Initializing Publisher Session...');
+          console.debug('[App] Initializing Publisher Session...');
           // 1. Get the client (Singleton)
           const client = await connectToRelayForPublishing(window.appSettings.relayUrl);
 
@@ -427,7 +425,7 @@ function App() {
         try {
           const namespaceStr = "moqtail-watch-party-on-demand";
           const trackNameStr = "bbb";
-          console.log('[moq-api] Subscribing to demo track. Namespace:', namespaceStr, 'Track:', trackNameStr);
+          console.debug('[moq-api] Subscribing to demo track. Namespace:', namespaceStr, 'Track:', trackNameStr);
           const namespace = Tuple.fromUtf8Path(namespaceStr);
           const fullTrackName = FullTrackName.tryNew(namespace, trackNameStr);
           await subscribeToTrack(fullTrackName)
@@ -579,31 +577,19 @@ function App() {
       if (first.end <= mainStart) {
         removeStart = first.start
         removeEnd = first.end
-        // console.log(
-        //   `[App] cleanupBuffer: removing fully old range [${removeStart.toFixed(2)}, ${removeEnd.toFixed(2)}], mainStart=${mainStart.toFixed(2)}`
-        // )
       }
 
       else if (last.start >= mainEnd) {
         removeStart = last.start
         removeEnd = last.end
-        // console.log(
-        //   `[App] cleanupBuffer: removing fully future range [${removeStart.toFixed(2)}, ${removeEnd.toFixed(2)}], mainEnd=${mainEnd.toFixed(2)}`
-        // )
       }
       else {
         if (first.start < mainStart && first.end > mainStart) {
           removeStart = first.start
           removeEnd = mainStart
-          // console.log(
-          //   `[App] cleanupBuffer: trimming old tail [${removeStart.toFixed(2)}, ${removeEnd.toFixed(2)}] from [${first.start.toFixed(2)}, ${first.end.toFixed(2)}]`
-          // )
         } else if (last.start < mainEnd && last.end > mainEnd) {
           removeStart = mainEnd
           removeEnd = last.end
-          // console.log(
-          //   `[App] cleanupBuffer: trimming future head [${removeStart.toFixed(2)}, ${removeEnd.toFixed(2)}] from [${last.start.toFixed(2)}, ${last.end.toFixed(2)}]`
-          // )
         } else {
           const cutoff = Math.max(0, t - back)
           removeStart = first.start
@@ -656,7 +642,7 @@ function App() {
     if (prevGroup === null) {
       const desiredStart = Math.max(1, targetGroup)
       if (nextGroupRef.current < desiredStart) {
-        console.log(
+        console.debug(
           `[App] [Sync] Initial steering nextGroup from ${nextGroupRef.current} -> ${desiredStart} (targetGroup=${targetGroup})`
         )
         nextGroupRef.current = desiredStart
@@ -669,7 +655,7 @@ function App() {
     const SEEK_THRESHOLD_GROUPS = settings.syncMaxAllowedDriftMs / 1000 * GROUPS_PER_SECOND
 
     if (deltaGroups < -SEEK_THRESHOLD_GROUPS) {
-      console.log(
+      console.debug(
         `[App] [Sync] Detected backward seek: leader group ${prevGroup} -> ${targetGroup} (Δ=${deltaGroups} groups)`
       )
 
@@ -681,7 +667,7 @@ function App() {
             if (buffered.length > 0) {
               const start = buffered.start(0)
               const end = buffered.end(buffered.length - 1)
-              console.log(`[App] [Sync] Clearing MSE buffer [${start.toFixed(2)}, ${end.toFixed(2)}]`)
+              console.debug(`[App] [Sync] Clearing MSE buffer [${start.toFixed(2)}, ${end.toFixed(2)}]`)
               sb.remove(start, end)
             }
           } else {
@@ -700,7 +686,7 @@ function App() {
       const startGroup = Math.max(1, targetGroup - BACK_BUFFER_GROUPS)
       nextGroupRef.current = startGroup
 
-      console.log(
+      console.debug(
         `[App] [Sync] Reset bufferedRanges and nextGroup to ${startGroup} for backward seek to ${targetGroup}`
       )
 
@@ -715,7 +701,7 @@ function App() {
 
     // If we are behind the sync window, pull nextGroup forward
     if (nextGroupRef.current < desiredStart) {
-      console.log(
+      console.debug(
         `[App] [Sync] Steering nextGroup from ${nextGroupRef.current} -> ${desiredStart} (targetGroup=${targetGroup})`
       )
       nextGroupRef.current = desiredStart
@@ -724,7 +710,7 @@ function App() {
     // If we are oddly far ahead of the sync window (e.g. after forward over-fetch),
     // optionally clamp back inside the window as well:
     if (nextGroupRef.current > desiredEnd) {
-      console.log(
+      console.debug(
         `[App] [Sync] Clamping nextGroup from ${nextGroupRef.current} -> ${desiredEnd} (targetGroup=${targetGroup})`
       )
       nextGroupRef.current = desiredEnd
@@ -752,7 +738,6 @@ function App() {
     setSyncService(service)
 
     service.connect().then(() => {
-      //console.log('[App] Connected to sync server, requesting config and rooms')
       setIsWsConnected(true)
       service.requestConfig()
       service.requestRoomsList()
@@ -762,13 +747,11 @@ function App() {
     })
 
     service.onRoomState((state) => {
-      //console.log('[App] Room state received:', state)
       setRoomState(state)
       setUserRole(state.role)
       setIsConnected(true)
 
       if (state.role === 'follower' && state.currentPlaybackState) {
-        //console.log(`[App] Follower joining: saving initial playback state ${state.currentPlaybackState.timestamp.toFixed(2)}s`)
         initialPlaybackStateRef.current = {
           timestamp: state.currentPlaybackState.timestamp,
           isPlaying: state.currentPlaybackState.isPlaying,
@@ -784,12 +767,10 @@ function App() {
     })
 
     service.onRoomsList((response) => {
-      //console.log('[App] Rooms list received:', response.rooms)
       setRooms(response.rooms)
     })
 
     service.onConfig((response) => {
-      //console.log('[App] Server config received:', response.config)
       setServerConfig(response.config)
     })
 
@@ -832,12 +813,12 @@ function App() {
     });
 
     service.onUserLeft((message) => {
-      console.log('[App] ✌️ User Left:', message.userId);
+      console.debug('[App] ✌️ User Left:', message.userId);
 
       // 1. Clean up Video/Audio Subscription
       const cleanup = subscriptionCleanupsRef.current[message.userId];
       if (cleanup) {
-        console.log(`[App] Cleaning up subscriptions for ${message.userId}`);
+        console.debug(`[App] Cleaning up subscriptions for ${message.userId}`);
         cleanup();
         delete subscriptionCleanupsRef.current[message.userId];
       }
@@ -868,7 +849,7 @@ function App() {
         if (message.newLeaderId) {
           updatedState.leaderId = message.newLeaderId;
           if (message.newLeaderId === currentState.userId) {
-            console.log('[App] You have been promoted to Leader!');
+            console.debug('[App] You have been promoted to Leader!');
             setUserRole('leader');
             updatedState.role = 'leader';
           }
@@ -903,7 +884,7 @@ function App() {
 
     // Check if WebSocket is connected, if not wait for reconnection
     if (!syncService.isConnected()) {
-      console.log('[App] Sync service not connected, waiting for reconnection...')
+      console.debug('[App] Sync service not connected, waiting for reconnection...')
       try {
         await syncService.connect()
         // Wait a bit for connection to stabilize
@@ -928,7 +909,7 @@ function App() {
       const namespace = Tuple.fromUtf8Path(namespaceStr);
       const fullTrackName = FullTrackName.tryNew(namespace, trackName);
 
-      console.log(`[App] Joining room ${roomId} as ${role} (${userName}) with track ${namespaceStr}/${trackName}`)
+      console.debug(`[App] Joining room ${roomId} as ${role} (${userName}) with track ${namespaceStr}/${trackName}`)
 
       setMainTrackName(fullTrackName)
 
@@ -983,8 +964,6 @@ function App() {
   }, [syncService, relaySubscribed, serverConfig])
 
   const handleLeaveRoom = useCallback(async () => {
-    //console.log('[App] Leaving room...')
-
     // Stop streaming first
     streamingRef.current = false
 
@@ -1069,7 +1048,7 @@ function App() {
       setTimeout(async () => {
         try {
           await syncService.connect()
-          console.log('[App] Reconnected after leaving room')
+          console.debug('[App] Reconnected after leaving room')
           setIsWsConnected(true) // <--- Mark WebSocket as connected
           handleRequestConfig()
           handleRequestRooms()
@@ -1086,13 +1065,12 @@ function App() {
 
     setIsIndependentMode(prev => {
       const newMode = !prev
-      //console.log(`[App] Follower ${newMode ? 'entering' : 'exiting'} independent mode`)
 
       if (!newMode) {
         // When re-syncing, immediately sync to leader's current position
         const video = videoRef.current
         if (video && leaderPositionRef.current) {
-          console.log(`[App] Re-syncing to leader position: ${leaderPositionRef.current.time.toFixed(2)}s`)
+          console.debug(`[App] Re-syncing to leader position: ${leaderPositionRef.current.time.toFixed(2)}s`)
           video.currentTime = leaderPositionRef.current.time
         }
       }
@@ -1149,7 +1127,7 @@ function App() {
 
         videoTrackNameRef.current = null
         setIsCameraOn(false)
-        console.log('[App] Camera stopped')
+        console.debug('[App] Camera stopped')
         sendMediaStateUpdate(false, isMicOn);
       } else {
         try {
@@ -1171,7 +1149,7 @@ function App() {
 
           setIsCameraOn(true)
           setTimeout(() => sendMediaStateUpdate(true, isMicOn), 100)
-          console.log('[App] Camera started, publishing to:', trackPath)
+          console.debug('[App] Camera started, publishing to:', trackPath)
         }
         catch (error) {
           console.error('[App] Failed to start camera:', error)
@@ -1209,7 +1187,7 @@ function App() {
 
         audioTrackNameRef.current = null
         setIsMicOn(false)
-        console.log('[App] Microphone stopped')
+        console.debug('[App] Microphone stopped')
         // Send update with explicit states - pass current camera state to avoid stale closure
         const currentCameraState = isCameraOn;
         setTimeout(() => sendMediaStateUpdate(currentCameraState, false), 100)
@@ -1223,7 +1201,7 @@ function App() {
         const hasLiveAudioTrack = stream?.getAudioTracks().some(t => t.readyState === 'live')
 
         if (!stream || !hasLiveAudioTrack) {
-          console.log('[App] Getting fresh audio stream (no live audio tracks)')
+          console.debug('[App] Getting fresh audio stream (no live audio tracks)')
           stream = await getUserMediaStream(isCameraOn, true)
           localStreamRef.current = stream
 
@@ -1239,7 +1217,7 @@ function App() {
         audioPublisherRef.current = await startAudioPublisher(publisherClient, stream, trackPath)
 
         setIsMicOn(true)
-        console.log('[App] Microphone started, publishing to:', trackPath)
+        console.debug('[App] Microphone started, publishing to:', trackPath)
         // Send update with explicit states - pass current camera state to avoid stale closure
         const currentCameraState = isCameraOn;
         setTimeout(() => sendMediaStateUpdate(currentCameraState, true), 100)
@@ -1329,14 +1307,14 @@ function App() {
               }
             }
           } else {
-            console.log(`[Queue] Already subscribed to video for ${update.userId}, skipping`);
+            console.debug(`[Queue] Already subscribed to video for ${update.userId}, skipping`);
           }
         }
         else if (!update.isCameraOn) {
           // Clean up VIDEO
           const cleanup = subscriptionCleanupsRef.current[update.userId];
           if (cleanup) {
-            console.log(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
+            console.debug(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
             try {
               await cleanup(); // Wait for network to finish unsubscribing
             } catch (e) { console.warn(e); }
@@ -1352,7 +1330,7 @@ function App() {
         if (update.isMicOn && audioTrackName) {
           // CHECK: Only subscribe if not already subscribed
           if (!audioSubscriptionCleanupsRef.current[update.userId]) {
-            console.log(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
+            console.debug(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
             try {
               const cleanup = await subscribeToAudioDatagrams(audioTrackName);
               audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
@@ -1365,7 +1343,7 @@ function App() {
           // Clean up AUDIO
           const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
           if (audioCleanup) {
-            console.log(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
+            console.debug(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
             try {
               await audioCleanup();
             } catch (e) { console.warn(e); }
@@ -1401,7 +1379,7 @@ function App() {
         chatSubscriptionsRef.current.add(user.id);
 
         const chatTrack = `watchparty/${roomState.roomId}/${user.id}/text`;
-        console.log('[App] Auto-subscribing to chat for:', user.name);
+        console.debug('[App] Auto-subscribing to chat for:', user.name);
 
         const performSubscribe = async (attemptsLeft: number) => {
           try {
@@ -1412,7 +1390,7 @@ function App() {
                 time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
               }]);
             });
-            console.log(`[App] Chat subscription success for ${user.name}`);
+            console.debug(`[App] Chat subscription success for ${user.name}`);
           } catch (e) {
             console.warn(`[App] Failed to sub to chat for ${user.name}. Attempts left: ${attemptsLeft}`, e);
 
@@ -1428,7 +1406,7 @@ function App() {
         setTimeout(() => performSubscribe(5), 50);
       }
       if (user.isCameraOn && !subscriptionsRef.current.has(user.id)) {
-        console.log('[App] User has camera ON. Waiting for canvas to subscribe:', user.name);
+        console.debug('[App] User has camera ON. Waiting for canvas to subscribe:', user.name);
 
         // Use the helper to wait until the DOM is actually ready
         waitForCanvas(user.id)
@@ -1464,7 +1442,7 @@ function App() {
   useEffect(() => {
     if (isCameraOn && localVideoRef.current && localStreamRef.current) {
       localVideoRef.current.srcObject = localStreamRef.current
-      console.log('[App] Local video preview attached')
+      console.debug('[App] Local video preview attached')
     }
   }, [isCameraOn])
 
@@ -1498,7 +1476,7 @@ function App() {
 
         ms.addEventListener('sourceopen', async () => {
           try {
-            console.log('[App] isTypeSupported', MediaSource.isTypeSupported(isLive ? MSE_MIME_LIVE : MSE_MIME));
+            console.debug('[App] isTypeSupported', MediaSource.isTypeSupported(isLive ? MSE_MIME_LIVE : MSE_MIME));
             clearTimeout(timeout);
             const sb = ms.addSourceBuffer(isLive ? MSE_MIME_LIVE : MSE_MIME);
             sourceBufferRef.current = sb;
@@ -1513,7 +1491,7 @@ function App() {
             resolve();
 
             if (isLive) {
-              console.log('[App] Live track detected');
+              console.debug('[App] Live track detected');
               (async () => {
                 const initData = getLiveTrackInitData();
                 enqueueAppend(initData);
@@ -1581,7 +1559,7 @@ function App() {
                   // For followers: on first join, jump to leader's position to fetch relevant data immediately
                   if (userRole === 'follower' && leaderPositionRef.current && !hasJumpedAheadRef.current && currentGroup > 1) {
                     const jumpToGroup = Math.max(1, currentGroup);
-                    console.log(`[App] [Follower] Initial jump to leader position: nextGroup ${nextGroupRef.current} → ${jumpToGroup} (leader at group ${currentGroup})`);
+                    console.debug(`[App] [Follower] Initial jump to leader position: nextGroup ${nextGroupRef.current} → ${jumpToGroup} (leader at group ${currentGroup})`);
                     nextGroupRef.current = jumpToGroup;
                     hasJumpedAheadRef.current = true;
                   }
@@ -1589,7 +1567,7 @@ function App() {
                   // If nextGroup is far behind (e.g. after a user seek), skip ahead
                   const desiredMin = Math.max(1, currentGroup - 1)
                   if (nextGroupRef.current < desiredMin) {
-                    console.log(`[App] Skipping ahead: nextGroup ${nextGroupRef.current} -> ${desiredMin}`)
+                    console.debug(`[App] Skipping ahead: nextGroup ${nextGroupRef.current} -> ${desiredMin}`)
                     nextGroupRef.current = desiredMin
                   }
 
@@ -1598,7 +1576,7 @@ function App() {
                   const endGroup = Math.min(targetGroup + 5, maxGroupToFetch);
 
                   if (!isRangeBuffered(targetGroup, endGroup)) {
-                    console.log(`[App] Fetching groups ${targetGroup} to ${endGroup}`);
+                    console.debug(`[App] Fetching groups ${targetGroup} to ${endGroup}`);
 
                     try {
                       await fetchRangeStreamingWithMOQ(
@@ -1689,7 +1667,7 @@ function App() {
     const isLive = mainTrackName!.namespace.fields[0].toUtf8().includes('live');
 
     if (isLive) {
-      console.log('[App] Seeking ignored for live track');
+      console.debug('[App] Seeking ignored for live track');
       return;
     }
 
@@ -1708,7 +1686,7 @@ function App() {
       isSeeking.current = true
       setRequestState({ isLoading: true, error: null })
       try {
-        console.log(`[App] Fetching groups ${startGroup} to ${endGroup} for seek`)
+        console.debug(`[App] Fetching groups ${startGroup} to ${endGroup} for seek`)
         nextGroupRef.current = startGroup
         // Advance nextGroup immediately to avoid the streaming loop fetching overlapping ranges
         nextGroupRef.current = Math.max(nextGroupRef.current, endGroup + 1)
@@ -1733,7 +1711,7 @@ function App() {
         isSeeking.current = false
       }
     } else {
-      console.log(`[App] Seek target already buffered`)
+      console.debug(`[App] Seek target already buffered`)
       nextGroupRef.current = Math.max(nextGroupRef.current, seekGroup + fetchAheadGroups)
     }
   }, [userRole, isIndependentMode, settings, timeToGroup, isRangeBuffered, enqueueAppend, markGroupsBuffered])
@@ -1756,12 +1734,10 @@ function App() {
     const video = videoRef.current
     if (!video) return
 
-    //console.log('[App] Attaching video event listeners')
     video.addEventListener('seeking', handleSeeking)
     video.addEventListener('timeupdate', handleTimeUpdate)
 
     return () => {
-      //console.log('[App] Removing video event listeners')
       video.removeEventListener('seeking', handleSeeking)
       video.removeEventListener('timeupdate', handleTimeUpdate)
     }
@@ -1775,22 +1751,17 @@ function App() {
       const initialState = initialPlaybackStateRef.current
       if (!initialState) return
 
-      //console.log(`[App] Applying initial playback state for follower: ${initialState.timestamp.toFixed(2)}s, playing: ${initialState.isPlaying}`)
-
       video.currentTime = initialState.timestamp
 
       if (initialState.isPlaying) {
         // For playing video, wait for enough data to be buffered before playing
         const tryPlay = () => {
           if (video.readyState >= 3) { // HAVE_FUTURE_DATA or better
-            //console.log('[App] Enough data buffered, starting playback')
             video.play().catch((error) => {
               console.error('[App] Error starting playback:', error)
             })
           } else {
-            //console.log('[App] Waiting for more data before playing...')
             video.addEventListener('canplay', () => {
-              //console.log('[App] Can play event fired, starting playback')
               video.play().catch((error) => {
                 console.error('[App] Error starting playback:', error)
               })
@@ -1801,7 +1772,6 @@ function App() {
       } else {
         // If the video should be paused, we still need to load the frame
         // The seek will happen automatically when currentTime is set
-        //console.log('[App] Video is paused, frame will load on seek')
       }
 
       initialPlaybackStateRef.current = null
@@ -1826,16 +1796,13 @@ function App() {
       // Wait for enough data to be buffered
       const checkBufferAndPlay = () => {
         if (video.readyState >= 2) { // HAVE_FUTURE_DATA or better
-          //console.log(`[App] Leader auto-playing after ${settings.autoPlayDelayMs}ms`)
           setTimeout(() => {
             video.play().catch((error) => {
               console.error('[App] Auto-play failed:', error)
             })
           }, settings.autoPlayDelayMs)
         } else {
-          //console.log('[App] Waiting for data before auto-play...')
           video.addEventListener('canplay', () => {
-            //console.log('[App] Can play event, scheduling auto-play')
             setTimeout(() => {
               video.play().catch((error) => {
                 console.error('[App] Auto-play failed:', error)
@@ -2193,8 +2160,8 @@ function App() {
                         </div>
                         <div className="playback-info-content">
                           <div>Time: {formattedTime} ({currentTime.toFixed(3)}s)</div>
-                          <div>Current MOQ Group: {currentGroup}</div>
-                          <div>Current MOQ Object: {currentObject}</div>
+                          <div>Current MOQT Group: {currentGroup}</div>
+                          <div>Current MOQT Object: {currentObject}</div>
                           <div>Total Buffered Groups: {bufferedRangesRef.current.size} groups</div>
                         </div>
                       </div>

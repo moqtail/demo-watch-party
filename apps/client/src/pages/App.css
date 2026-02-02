@@ -176,20 +176,21 @@ h3 {
 /* Inputs */
 
 .join-input {
-  max-width: 250px;
-  padding: 0.8rem 1rem;
-  font-size: 1.1rem;
-  border: 1.8px solid #ddd;
-  border-radius: 6px;
+  width: 240px;
+  height: 48px;
+  padding: 0.4rem;
+  font-size: 1.2rem;
+  border: 2px solid #ddd;
+  border-radius: 8px;
   background-color: transparent;
-  transition: border-color 0.3s, box-shadow 0.3s;
+  transition: box-shadow 0.3s;
   outline-offset: 2px;
   box-sizing: border-box;
 }
 
 .join-input:focus {
-  border-color: #D74401;
   box-shadow: 0 0 8px rgb(52, 74, 96);
+  outline: none;
 }
 
 .join-input:disabled {
@@ -214,10 +215,6 @@ h3 {
   transition: background-color 0.25s;
 }
 
-.join-button:hover {
-  background-color: #D74401;
-}
-
 .join-button:disabled {
   background-color: #bdc3c7;
   cursor: not-allowed;
@@ -231,7 +228,7 @@ h3 {
 /* Secondary variant */
 
 .join-button.join-button--secondary {
-  margin-top: 0rem;
+  margin-top: 0;
   background-color: #95a5a6;
 }
 
