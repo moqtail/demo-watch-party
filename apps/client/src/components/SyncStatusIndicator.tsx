@@ -51,7 +51,7 @@ export function SyncStatusIndicator({
   onSkipThresholdChange,
   deadzone = 0.05,
   onDeadzoneChange,
-  pacingRate = 0.2,
+  pacingRate = 0.1,
   onPacingRateChange,
 
   minDriftMs = 10,
@@ -165,7 +165,7 @@ export function SyncStatusIndicator({
                 transform: showSettings ? 'rotate(90deg)' : 'none',
                 transition: 'transform 0.2s'
               }}
-              title="Adjust sync settings"
+              title="Adjust Synchronization Settings"
             >
               ⚙️
             </button>
@@ -192,18 +192,18 @@ export function SyncStatusIndicator({
                 }}
               >
                 <div style={{ borderBottom: '1px solid #eee', paddingBottom: '8px', marginBottom: '4px' }}>
-                  <span style={{ fontSize: '14px', fontWeight: 'bold', color: '#212529' }}>Sync Configuration</span>
+                  <span style={{ fontSize: '14px', fontWeight: 'bold', color: '#212529' }}>Synchronization Configuration</span>
                 </div>
 
                 {/* 1. Deadzone Setting */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                    <span style={{ fontWeight: '600', color: '#495057' }}>Stable Zone (Synced)</span>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Stable Zone (In-Sync)</span>
                     <span style={{ color: '#577B9F' }}>{(deadzone * 1000).toFixed(0)}ms</span>
                   </div>
                   <input
                     type="range"
-                    min="0"
+                    min="100"
                     max="500"
                     step="10"
                     value={deadzone * 1000}
@@ -211,14 +211,14 @@ export function SyncStatusIndicator({
                     style={{ width: '100%', cursor: 'pointer' }}
                   />
                   <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
-                    Drift below this value is ignored.
+                    Drifts below this value is ignored.
                   </div>
                 </div>
 
                 {/* 2. Skip Threshold Setting */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                    <span style={{ fontWeight: '600', color: '#495057' }}>Force Jump Threshold</span>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Forced Jump Threshold</span>
                     <span style={{ color: '#577B9F' }}>{(skipThreshold * 1000).toFixed(0)}ms</span>
                   </div>
                   <input
@@ -231,14 +231,14 @@ export function SyncStatusIndicator({
                     style={{ width: '100%', cursor: 'pointer' }}
                   />
                   <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
-                    Force jump if drift exceeds this value.
+                    Forced jump if drift exceeds this value.
                   </div>
                 </div>
 
                 {/* 3. Pacing Rate Setting */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                    <span style={{ fontWeight: '600', color: '#495057' }}>Speed Adjustment Rate</span>
+                    <span style={{ fontWeight: '600', color: '#495057' }}>Playback Speed Variation</span>
                     <span style={{ color: '#577B9F' }}>±{(pacingRate * 100).toFixed(0)}%</span>
                   </div>
                   <input
@@ -251,7 +251,7 @@ export function SyncStatusIndicator({
                     style={{ width: '100%', cursor: 'pointer' }}
                   />
                   <div style={{ fontSize: '10px', color: '#6c757d', marginTop: '2px' }}>
-                    Adjust playback speed rate (speed up or slow down) to sync with the leader.
+                    Speed up or slow down by this much to sync with the leader.
                   </div>
                 </div>
 
