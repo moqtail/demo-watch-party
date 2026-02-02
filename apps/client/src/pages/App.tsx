@@ -65,7 +65,7 @@ const DEFAULT_SYNC_CONFIG: SyncConfig = {
   // Threshold 2 (Pace -> Skip): Default from settings
   skipThresholdSeconds: 1,
   // Pacing Rate: Default 20%
-  pacingRate: 0.05,
+  pacingRate: 0.1,
   leaderBroadcastIntervalMs: window.appSettings.leaderBroadcastIntervalMs,
   wsUrl: window.appSettings.wsUrl,
   wsReconnectDelayMs: window.appSettings.wsReconnectDelayMs,
