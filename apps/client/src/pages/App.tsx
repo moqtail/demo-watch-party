@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react'
-import { Eye, EyeOff, Volume2, VolumeX, Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, Info } from 'lucide-react'
+import { Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, Info } from 'lucide-react'
 import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
@@ -34,6 +34,7 @@ import { useSyncPlayback } from '../hooks/useSyncPlayback'
 import { RoomControls } from '../components/RoomControls'
 import { SyncStatusIndicator } from '../components/SyncStatusIndicator'
 import Chat from '../components/Chat'
+import MSEBuffer from '../components/mseBuffer';
 import {
   generateTrackName,
   startVideoPublisher,
@@ -247,7 +248,7 @@ function App() {
 
       if (isUnsubscribed) {
         // Currently unsubscribed, need to resubscribe to video
-      console.debug(`[App] Resubscribing to video for participant ${participantId}`)
+        console.debug(`[App] Resubscribing to video for participant ${participantId}`)
 
         // Find participant to get video track name
         const participant = participants.find(p => p.id === participantId)
@@ -261,7 +262,7 @@ function App() {
         })
 
         const canvas = remoteCanvasRefs.current[participantId]
-      console.debug(`[App] Track name: ${videoTrackName}, Canvas exists: ${!!canvas}`)
+        console.debug(`[App] Track name: ${videoTrackName}, Canvas exists: ${!!canvas}`)
 
         if (videoTrackName && canvas) {
           try {
@@ -276,7 +277,7 @@ function App() {
 
             subscriptionCleanupsRef.current[participantId] = cleanup
 
-          console.debug(`[App] Video resubscription established for ${participantId}`)
+            console.debug(`[App] Video resubscription established for ${participantId}`)
           } catch (error) {
             console.error(`[App] Failed to resubscribe to video for ${participantId}:`, error)
             // Revert state on failure
@@ -297,16 +298,16 @@ function App() {
         }
       } else {
         // Currently subscribed, need to unsubscribe from video
-      console.debug(`[App] Unsubscribing from video for participant ${participantId}`)
+        console.debug(`[App] Unsubscribing from video for participant ${participantId}`)
 
         const videoCleanup = subscriptionCleanupsRef.current[participantId]
         if (videoCleanup) {
-        console.debug(`[App] Calling cleanup function for ${participantId}`)
+          console.debug(`[App] Calling cleanup function for ${participantId}`)
           videoCleanup()
           delete subscriptionCleanupsRef.current[participantId]
           console.debug(`[App] Video unsubscribed for ${participantId}`)
         } else {
-        console.debug(`[App] No cleanup function found for ${participantId}`)
+          console.debug(`[App] No cleanup function found for ${participantId}`)
         }
 
         // Clear the canvas with gray background
@@ -863,6 +864,7 @@ function App() {
       service.disconnect()
     }
   }, []) // Empty dependency array - only create service once
+
 
   const handleRequestRooms = useCallback(() => {
     if (syncService && syncService.isConnected()) {
@@ -1492,6 +1494,10 @@ function App() {
 
             if (isLive) {
               console.debug('[App] Live track detected');
+              if (videoRef.current) {
+                console.log('[App] Attaching MSEBuffer for live playback');
+                MSEBuffer.attachSingleton(videoRef.current);
+              }
               (async () => {
                 const initData = getLiveTrackInitData();
                 enqueueAppend(initData);
