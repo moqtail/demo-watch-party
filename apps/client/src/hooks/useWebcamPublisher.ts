@@ -248,7 +248,8 @@ export async function startVideoPublisher(
           new Location(BigInt(session.videoGroupId), session.videoObjectId++),
           128,
           ObjectForwardingPreference.Subgroup,
-          0n,
+          0n, // Timestamp is intentionally 0: actual capture time is carried in ExtensionHeaders
+              // via addCaptureTimestamp and is extracted downstream (e.g. in moq-api.ts).
           locHeaders.build(),
           frameData,
         );
