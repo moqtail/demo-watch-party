@@ -439,31 +439,18 @@ export const subscribeToPeer = async (
   const trackName = parts.pop() || '';
   const namespaceStr = parts.join('/');
 
-  console.log('[moq-api] Subscribing to peer track:', trackNameStr, trackName, namespaceStr);
+  console.log('[moq-api] subscribeToPeer | Subscribing to peer track:', trackNameStr, trackName, namespaceStr);
 
   const namespace = Tuple.fromUtf8Path(namespaceStr);
   const fullTrackName = FullTrackName.tryNew(namespace, trackName);
 
-  console.log('[moq-api] Subscribing to peer:', fullTrackName.toString());
+  console.log('[moq-api] subscribeToPeer | Subscribing to peer:', fullTrackName.toString());
 
   // 2. Setup VideoDecoder (WebCodecs)
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not get canvas context');
+  if (!ctx) throw new Error('subscribeToPeer | Could not get canvas context');
 
   let isConfigured = false;
-
-  const decoder = new VideoDecoder({
-    output: (frame) => {
-      // Resize canvas to match frame dimensions if needed
-      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-        canvas.width = frame.displayWidth;
-        canvas.height = frame.displayHeight;
-      }
-      ctx.drawImage(frame, 0, 0);
-      frame.close();
-    },
-    error: (e) => console.error('[moq-api] Decoder error:', e),
-  });
 
   try {
     // delay for 300ms
@@ -489,11 +476,50 @@ export const subscribeToPeer = async (
     let activeConfig: Uint8Array | null = null; // Store the current config
 
     // 3. Read Loop
+    let decoder;
     (async () => {
       try {
+        let reinit_decoder = false;
+        decoder = new VideoDecoder({
+          output: (frame) => {
+            // Resize canvas to match frame dimensions if needed
+            if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+              canvas.width = frame.displayWidth;
+              canvas.height = frame.displayHeight;
+            }
+            ctx.drawImage(frame, 0, 0);
+            frame.close();
+          },
+          error: (e) => {
+            reinit_decoder = true;
+            console.error('[moq-api] subscribeToPeer | Decoder error for track', trackNameStr, e)
+          }
+        });
+
         while (!stop) {
+          if (reinit_decoder) {
+            console.warn('[moq-api] subscribeToPeer | Reinitializing VideoDecoder for track', trackNameStr);
+            decoder = new VideoDecoder({
+          output: (frame) => {
+            // Resize canvas to match frame dimensions if needed
+            if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+              canvas.width = frame.displayWidth;
+              canvas.height = frame.displayHeight;
+            }
+            ctx.drawImage(frame, 0, 0);
+            frame.close();
+          },
+          error: (e) => {
+            reinit_decoder = true;
+            console.error('[moq-api] subscribeToPeer | Decoder error for track', trackNameStr, e)
+          }
+        });}
+
           const { done, value: moqtObject } = await reader.read();
-          if (done) break;
+          if (done) {
+            console.log('[moq-api] subscribeToPeer | Peer stream completed');
+            break;
+          }
           if (moqtObject && moqtObject.payload) {
 
             const headers = ExtensionHeaders.fromKeyValuePairs(moqtObject.extensionHeaders ?? []);
@@ -515,8 +541,8 @@ export const subscribeToPeer = async (
             // 3. Configure Decoder if we found the config
             if (configHeader?.config) {
               // Only reconfigure if the bytes are actually different
-              if (isConfigChanged(activeConfig, configHeader.config)) {
-                console.log('[moq-api] New Video Config detected. Configuring Decoder...');
+              if (isConfigChanged(activeConfig, configHeader.config) || reinit_decoder) {
+                console.log('[moq-api] subscribeToPeer | New Video Config detected. Configuring Decoder...');
 
                 decoder.configure({
                   codec: 'avc1.42001f',
@@ -526,6 +552,7 @@ export const subscribeToPeer = async (
 
                 activeConfig = configHeader.config; // Update our record
                 isConfigured = true;
+                reinit_decoder = false;
               }
             }
 
@@ -537,14 +564,18 @@ export const subscribeToPeer = async (
                 data: new Uint8Array(moqtObject.payload),
               });
 
-              decoder.decode(chunk);
+              try {
+                decoder.decode(chunk);
+              } catch (e) {
+                console.warn('[moq-api] subscribeToPeer | Decode error (skipping frame):', e);
+              }
             } else {
-              console.log("waiting for configuration")
+              console.log("subscribeToPeer | waiting for configuration")
             }
           }
         }
       } catch (err) {
-        console.error('[moq-api] Error reading peer stream:', err);
+        console.error('[moq-api] subscribeToPeer | Error reading peer stream:', err);
       } finally {
         reader.releaseLock();
       }
@@ -553,19 +584,32 @@ export const subscribeToPeer = async (
     // Return a cleanup function
     return () => {
       stop = true; // Stop the loop
-      if (decoder.state !== 'closed') decoder.close();
+
+      console.log('[moq-api] subscribeToPeer | Cleaning up peer subscription for:', trackNameStr);
+
+      // Graceful decoder shutdown: flush pending frames before closing
+      if (decoder.state === 'configured') {
+        decoder.flush().then(() => {
+          if (decoder.state !== 'closed') decoder.close();
+        }).catch(() => {
+          if (decoder.state !== 'closed') decoder.close();
+        });
+      } else if (decoder.state !== 'closed') {
+        decoder.close();
+      }
+
       if (subscriptionRequestId !== undefined) {
-        console.log(`[moq-api] Unsubscribing from ID ${subscriptionRequestId}`);
+        console.log(`[moq-api] subscribeToPeer | Unsubscribing from ID ${subscriptionRequestId}`);
         // Explicitly tell the server we are done
         activeSubscriptionIds.delete(subscriptionRequestId);
         client.unsubscribe(subscriptionRequestId).catch(e =>
-          console.warn('[moq-api] Unsubscribe failed:', e)
+          console.warn('[moq-api] subscribeToPeer | Unsubscribe failed:', e)
         );
       }
     };
 
   } catch (e) {
-    console.error('[moq-api] Subscribe failed:', e);
+    console.error('[moq-api] subscribeToPeer | Subscribe failed:', e);
     throw e;
   }
 };
@@ -623,6 +667,7 @@ export const subscribeToChat = async (
     })();
 
     return () => {
+      console.log('[moq-api] Cleaning up chat subscription for:', trackNameStr);
       stop = true;
       if (subscriptionRequestId !== undefined) {
         client.unsubscribe(subscriptionRequestId).catch(() => { });

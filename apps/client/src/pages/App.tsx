@@ -816,14 +816,22 @@ function App() {
     service.onUserLeft((message) => {
       console.debug('[App] ✌️ User Left:', message.userId);
 
-      // 1. Clean up Video/Audio Subscription
+      // 1. Clean up Video Subscription
       const cleanup = subscriptionCleanupsRef.current[message.userId];
       if (cleanup) {
-        console.debug(`[App] Cleaning up subscriptions for ${message.userId}`);
+        console.debug(`[App] Cleaning up video subscription for ${message.userId}`);
         cleanup();
         delete subscriptionCleanupsRef.current[message.userId];
       }
       subscriptionsRef.current.delete(message.userId);
+
+      // 1b. Clean up Audio Subscription
+      const audioCleanup = audioSubscriptionCleanupsRef.current[message.userId];
+      if (audioCleanup) {
+        console.debug(`[App] Cleaning up audio subscription for ${message.userId}`);
+        audioCleanup();
+        delete audioSubscriptionCleanupsRef.current[message.userId];
+      }
 
       // 2. Clean up Chat Subscription
       // (Since we didn't store chat cleanup fns, just remove the lock so we could re-sub if they come back)
