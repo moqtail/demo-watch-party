@@ -1384,6 +1384,8 @@ function App() {
         console.debug('[App] Auto-subscribing to chat for:', user.name);
 
         const performSubscribe = async (attemptsLeft: number) => {
+          // delay 500ms
+          await new Promise(resolve => setTimeout(resolve, 500));
           try {
             await subscribeToChat(chatTrack, (text) => {
               setChatHistory(prev => [...prev, {

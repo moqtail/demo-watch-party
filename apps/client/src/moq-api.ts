@@ -466,6 +466,8 @@ export const subscribeToPeer = async (
   });
 
   try {
+    // delay for 300ms
+    await new Promise(resolve => setTimeout(resolve, 300));
     const res = await client.subscribe({
       fullTrackName,
       priority: 64,
