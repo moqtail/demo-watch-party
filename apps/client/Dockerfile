@@ -5,9 +5,9 @@ RUN apk --no-cache add git
 WORKDIR /moqtail
 
 RUN git init . && \
-    git remote add origin https://github.com/streaming-university/moqtail.git && \
-    git fetch --depth 1 origin datagram-support && \
-    git checkout datagram-support
+    git remote add origin https://github.com/moqtail/moqtail.git && \
+    git fetch --depth 1 origin 76f60929073a16ae737215548803e59aa2c9fdd7 && \
+    git checkout 76f60929073a16ae737215548803e59aa2c9fdd7
 
 WORKDIR /moqtail/libs/moqtail-ts
 RUN npm install --no-audit --progress=false --ignore-scripts && \
