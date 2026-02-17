@@ -275,7 +275,7 @@ impl Client {
                     info!("Received subscribe message: {:?}", m);
 
                     // send Subscribe_ok
-                    let track_alias = match m.track_name.as_str() {
+                    let track_alias = match m.track_name.as_str().as_str() {
                         "catalog" => catalog_track_alias,
                         "timeline" => timeline_track_alias,
                         "video" => video_track_alias,
@@ -294,7 +294,7 @@ impl Client {
                     self.subscribers
                         .write()
                         .await
-                        .insert(m.track_name.clone(), sender);
+                        .insert(m.track_name.as_str(), sender);
 
                     info!(
                         "Created new subscriber for track: {}",
@@ -316,7 +316,7 @@ impl Client {
 
                         info!("Starting to publish for track_name: {}", m.track_name);
 
-                        if m.track_name.eq("catalog") {
+                        if m.track_name.as_str().as_str().eq("catalog") {
                             loop {
                                 object_id = 1;
                                 group_id += 1;
@@ -378,7 +378,7 @@ impl Client {
                             return;
                         }
 
-                        if m.track_name.eq("timeline") {
+                        if m.track_name.as_str().as_str().eq("timeline") {
                             loop {
                                 object_id = 1;
                                 group_id += 1;
