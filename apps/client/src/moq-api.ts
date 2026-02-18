@@ -369,6 +369,59 @@ export const unsubscribeAll = async (): Promise<void> => {
   console.log('[moq-api] All subscriptions cleared.');
 };
 
+export const watchRoomNamespace = async (
+  roomId: string,
+  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string) => void
+): Promise<() => void> => {
+  const client = await getMOQClient();
+  const namespaceStr = `watchparty/${roomId}`;
+
+  console.log(`[moq-api] Initiating watchRoomNamespace for: ${namespaceStr}`);
+
+  client.onPeerPublish = (msg) => {
+    // 1. Decode the track name from the comma-numbers string
+    const decodedName = msg.trackName.includes(',') 
+      ? new TextDecoder().decode(Uint8Array.from(msg.trackName.split(',').map(Number)))
+      : msg.trackName;
+
+    const trackNameStr = `${msg.trackNamespace.toUtf8Path()}/${decodedName}`;
+    
+    // 2. Remove leading slash if it exists so parts[0] is 'watchparty'
+    const cleanPath = trackNameStr.startsWith('/') ? trackNameStr.slice(1) : trackNameStr;
+    const parts = cleanPath.split('/');
+    
+    // 3. Now the indices match your logic
+    if (parts.length >= 4 && parts[0] === 'watchparty' && parts[1] === roomId) {
+      const userId = parts[2];
+      const trackType = parts[3] as 'video' | 'audio' | 'text';
+      
+      console.log(`[moq-api] 🚨 DISCOVERED PEER TRACK VIA IN-BAND PUBLISH: ${cleanPath}`);
+      onTrackDiscovered(userId, trackType, cleanPath);
+    } else {
+      // This will now only fire for actual unrelated tracks
+      console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
+    }
+  };
+
+  const prefix = Tuple.fromUtf8Path(namespaceStr);
+  
+  try {
+    // Add a 5-second timeout safeguard
+    await Promise.race([
+      client.subscribeNamespace(prefix),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout waiting for SubscribeNamespaceOk")), 5000))
+    ]);
+    console.log(`[moq-api] ✅ Successfully subscribed to namespace: ${namespaceStr}`);
+  } catch (error) {
+    // We log the error but don't throw, as the relay might be sending PUBLISH even without an OK
+    console.error(`[moq-api] ❌ Namespace subscription status:`, error);
+  }
+
+  return () => {
+    client.onPeerPublish = undefined;
+    console.log(`[moq-api] Stopped watching namespace: ${namespaceStr}`);
+  };
+};
 export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: ((data: Uint8Array<ArrayBufferLike>) => void) | undefined = undefined): Promise<void> => {
   console.log('[moq-api] Subscribing to demo track:', fullTrackName);
   const client = await getMOQClient();
@@ -500,20 +553,21 @@ export const subscribeToPeer = async (
           if (reinit_decoder) {
             console.warn('[moq-api] subscribeToPeer | Reinitializing VideoDecoder for track', trackNameStr);
             decoder = new VideoDecoder({
-          output: (frame) => {
-            // Resize canvas to match frame dimensions if needed
-            if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-              canvas.width = frame.displayWidth;
-              canvas.height = frame.displayHeight;
-            }
-            ctx.drawImage(frame, 0, 0);
-            frame.close();
-          },
-          error: (e) => {
-            reinit_decoder = true;
-            console.error('[moq-api] subscribeToPeer | Decoder error for track', trackNameStr, e)
+              output: (frame) => {
+                // Resize canvas to match frame dimensions if needed
+                if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+                  canvas.width = frame.displayWidth;
+                  canvas.height = frame.displayHeight;
+                }
+                ctx.drawImage(frame, 0, 0);
+                frame.close();
+              },
+              error: (e) => {
+                reinit_decoder = true;
+                console.error('[moq-api] subscribeToPeer | Decoder error for track', trackNameStr, e)
+              }
+            });
           }
-        });}
 
           const { done, value: moqtObject } = await reader.read();
           if (done) {

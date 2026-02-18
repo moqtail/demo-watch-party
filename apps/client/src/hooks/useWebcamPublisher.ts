@@ -79,6 +79,7 @@ export async function initializePublisherSession(
     // Fix alias to be consistent (e.g. derive from numeric ID or just fixed random)
     trackAlias: BigInt(Math.floor(Math.random() * 100000) + 1000),
   });
+  moqClient.publish(fullVideoName, true)
 
   // --- Setup Audio Track ---
   let aCtrl: ReadableStreamDefaultController<MoqtObject>;
@@ -96,6 +97,7 @@ export async function initializePublisherSession(
     publisherPriority: 128,
     trackAlias: BigInt(Math.floor(Math.random() * 100000) + 2000),
   });
+  moqClient.publish(fullAudioName, true)
 
   // --- Setup Chat Track ---
 
@@ -114,6 +116,7 @@ export async function initializePublisherSession(
     publisherPriority: 128,
     trackAlias: BigInt(Math.floor(Math.random() * 100000) + 3000), // Random alias
   });
+  moqClient.publish(fullChatName, true)
 
   currentSession = {
     videoController: vCtrl!,
@@ -338,6 +341,7 @@ export async function startAudioPublisher(
       publisherPriority: 128,
       trackAlias: audioTrackAlias,
     });
+    await moqClient.publish(fullTrackName, true)
   }
 
   // Only publish namespace if not already published

@@ -28,6 +28,7 @@ import {
   subscribeToAudioDatagrams,
   unsubscribeAll,
   getLiveTrackInitData,
+  watchRoomNamespace,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -377,6 +378,54 @@ function App() {
       subscriptionsRef.current.delete(userId);
     }
   }, []);
+
+  // NEW EXPERIMENTAL PATH
+  // Inside your main App component:
+  useEffect(() => {
+    console.log(`[App] MOQT Watcher Hook triggered. RoomID: ${roomState?.roomId}, UserID: ${roomState?.userId}`);
+    if (!roomState?.roomId) return;
+
+    let cleanupNamespaceWatcher: (() => void) | undefined;
+
+    const initNamespaceWatcher = async () => {
+      try {
+        cleanupNamespaceWatcher = await watchRoomNamespace(
+          roomState.roomId,
+          (userId, trackType, trackNameStr) => {
+            if (userId === roomState?.userId) return; // Ignore our own tracks
+
+            const previousOperation = subscriberOperationQueues.current[userId] || Promise.resolve();
+            const nextOperation = previousOperation.then(async () => {
+              if (trackType === 'video' && !subscriptionCleanupsRef.current[userId]) {
+                const canvas = remoteCanvasRefs.current[userId];
+                if (canvas) {
+                  console.log(`[Queue] Triggering MOQT Video Sub for ${userId}`);
+                  // await handleRemoteSubscription(userId, trackNameStr, canvas).catch(e => console.error(e));
+                }
+              } else if (trackType === 'audio' && !audioSubscriptionCleanupsRef.current[userId]) {
+                console.log(`[Queue] Triggering MOQT Audio Sub for ${userId}`);
+                const cleanup = await subscribeToAudioDatagrams(trackNameStr).catch(e => console.error(e));
+                if (cleanup) audioSubscriptionCleanupsRef.current[userId] = cleanup;
+              } else if (trackType === 'text') {
+                console.log(`[Queue] Triggering MOQT Chat Sub for ${userId}`);
+                // Chat subscription logic
+              }
+            }).catch(err => console.error(`[Queue] Queue error for ${userId}`, err));
+
+            subscriberOperationQueues.current[userId] = nextOperation;
+          }
+        );
+      } catch (error) {
+        console.error("[App] Failed to initialize namespace watcher:", error);
+      }
+    };
+
+    initNamespaceWatcher();
+
+    return () => {
+      if (cleanupNamespaceWatcher) cleanupNamespaceWatcher();
+    };
+  }, [roomState?.roomId, roomState?.userId]);
 
   useEffect(() => {
     // Only run if we are in a room, have a user ID, and haven't initialized yet
@@ -1289,85 +1338,85 @@ function App() {
         };
       });
 
-      const isRemoteUser = update.userId !== roomState?.userId;
-      // Handle Video Subscription Logic (only for remote users)
-      if (!isRemoteUser) return;
+      // const isRemoteUser = update.userId !== roomState?.userId;
+      // // Handle Video Subscription Logic (only for remote users)
+      // if (!isRemoteUser) return;
 
-      // Get the existing promise chain for this user (or start a new one)
-      const previousOperation = subscriberOperationQueues.current[update.userId] || Promise.resolve();
+      // // Get the existing promise chain for this user (or start a new one)
+      // const previousOperation = subscriberOperationQueues.current[update.userId] || Promise.resolve();
 
-      // Append this new update to the end of the line
-      const nextOperation = previousOperation.then(async () => {
+      // // Append this new update to the end of the line
+      // const nextOperation = previousOperation.then(async () => {
 
-        // --- VIDEO LOGIC (Serialized) ---
-        const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
+      //   // --- VIDEO LOGIC (Serialized) ---
+      //   const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
 
-        if (update.isCameraOn && trackName) {
-          // CHECK: Only subscribe if we are NOT already subscribed
-          if (!subscriptionCleanupsRef.current[update.userId]) {
-            const canvas = remoteCanvasRefs.current[update.userId];
-            if (canvas) {
-              try {
-                // We AWAIT here. The next update cannot run until this finishes.
-                // This prevents the "Unsubscribe while Subscribing" crash.
-                // handleRemoteSubscription stores the cleanup internally
-                await handleRemoteSubscription(update.userId, trackName, canvas);
-              } catch (e) {
-                console.error(`[Queue] Video sub failed for ${update.userId}`, e);
-              }
-            }
-          } else {
-            console.debug(`[Queue] Already subscribed to video for ${update.userId}, skipping`);
-          }
-        }
-        else if (!update.isCameraOn) {
-          // Clean up VIDEO
-          const cleanup = subscriptionCleanupsRef.current[update.userId];
-          if (cleanup) {
-            console.debug(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
-            try {
-              await cleanup(); // Wait for network to finish unsubscribing
-            } catch (e) { console.warn(e); }
+      //   if (update.isCameraOn && trackName) {
+      //     // CHECK: Only subscribe if we are NOT already subscribed
+      //     if (!subscriptionCleanupsRef.current[update.userId]) {
+      //       const canvas = remoteCanvasRefs.current[update.userId];
+      //       if (canvas) {
+      //         try {
+      //           // We AWAIT here. The next update cannot run until this finishes.
+      //           // This prevents the "Unsubscribe while Subscribing" crash.
+      //           // handleRemoteSubscription stores the cleanup internally
+      //           await handleRemoteSubscription(update.userId, trackName, canvas);
+      //         } catch (e) {
+      //           console.error(`[Queue] Video sub failed for ${update.userId}`, e);
+      //         }
+      //       }
+      //     } else {
+      //       console.debug(`[Queue] Already subscribed to video for ${update.userId}, skipping`);
+      //     }
+      //   }
+      //   else if (!update.isCameraOn) {
+      //     // Clean up VIDEO
+      //     const cleanup = subscriptionCleanupsRef.current[update.userId];
+      //     if (cleanup) {
+      //       console.debug(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
+      //       try {
+      //         await cleanup(); // Wait for network to finish unsubscribing
+      //       } catch (e) { console.warn(e); }
 
-            delete subscriptionCleanupsRef.current[update.userId];
-            subscriptionsRef.current.delete(update.userId);
-          }
-        }
+      //       delete subscriptionCleanupsRef.current[update.userId];
+      //       subscriptionsRef.current.delete(update.userId);
+      //     }
+      //   }
 
-        // --- AUDIO LOGIC (Serialized) ---
-        const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
+      //   // --- AUDIO LOGIC (Serialized) ---
+      //   const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
 
-        if (update.isMicOn && audioTrackName) {
-          // CHECK: Only subscribe if not already subscribed
-          if (!audioSubscriptionCleanupsRef.current[update.userId]) {
-            console.debug(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
-            try {
-              const cleanup = await subscribeToAudioDatagrams(audioTrackName);
-              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
-            } catch (error) {
-              console.error(`[Queue] Audio sub failed for ${update.userId}:`, error);
-            }
-          }
-        }
-        else if (!update.isMicOn) {
-          // Clean up AUDIO
-          const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
-          if (audioCleanup) {
-            console.debug(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
-            try {
-              await audioCleanup();
-            } catch (e) { console.warn(e); }
+      //   if (update.isMicOn && audioTrackName) {
+      //     // CHECK: Only subscribe if not already subscribed
+      //     if (!audioSubscriptionCleanupsRef.current[update.userId]) {
+      //       console.debug(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
+      //       try {
+      //         const cleanup = await subscribeToAudioDatagrams(audioTrackName);
+      //         audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
+      //       } catch (error) {
+      //         console.error(`[Queue] Audio sub failed for ${update.userId}:`, error);
+      //       }
+      //     }
+      //   }
+      //   else if (!update.isMicOn) {
+      //     // Clean up AUDIO
+      //     const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
+      //     if (audioCleanup) {
+      //       console.debug(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
+      //       try {
+      //         await audioCleanup();
+      //       } catch (e) { console.warn(e); }
 
-            delete audioSubscriptionCleanupsRef.current[update.userId];
-          }
-        }
+      //       delete audioSubscriptionCleanupsRef.current[update.userId];
+      //     }
+      //   }
 
-      }).catch((err) => {
-        console.error(`[Queue] Critical error in media queue for ${update.userId}`, err);
-      });
+      // }).catch((err) => {
+      //   console.error(`[Queue] Critical error in media queue for ${update.userId}`, err);
+      // });
 
-      // Update the Ref so the next event waits for this one
-      subscriberOperationQueues.current[update.userId] = nextOperation;
+      // // Update the Ref so the next event waits for this one
+      // subscriberOperationQueues.current[update.userId] = nextOperation;
     });
 
 
