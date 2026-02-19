@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react'
-import { Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, Info } from 'lucide-react'
+import { Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, BarChart2 } from 'lucide-react'
 import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
@@ -29,12 +29,15 @@ import {
   unsubscribeAll,
   getLiveTrackInitData,
 } from '../moq-api'
+import type { TelemetryData } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
 import { RoomControls } from '../components/RoomControls'
 import { SyncStatusIndicator } from '../components/SyncStatusIndicator'
 import Chat from '../components/Chat'
 import MSEBuffer from '../components/mseBuffer';
+import VideoMetricsOverlay from '../components/VideoMetricsOverlay'
+import type { VideoMetrics } from '../components/VideoMetricsOverlay'
 import {
   generateTrackName,
   startVideoPublisher,
@@ -52,7 +55,7 @@ import './App.css'
 import {
   Tuple,
   FullTrackName
-} from 'moqtail-ts/model'
+} from 'moqtail-ts'
 
 import { KeyedPromiseQueue } from '../util/promiseQueue'
 
@@ -194,6 +197,42 @@ function App() {
   // Track expanded/maximized participant video
   const [expandedParticipantId, setExpandedParticipantId] = useState<string | null>(null)
 
+  // ============ VIDEO METRICS STATE ============
+  const [participantMetrics, setParticipantMetrics] = useState<Record<string, VideoMetrics>>({})
+  const [metricsVisibleFor, setMetricsVisibleFor] = useState<Set<string>>(new Set())
+
+  // Toggle metrics visibility for a participant
+  const toggleMetricsVisibility = useCallback((participantId: string) => {
+    setMetricsVisibleFor(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(participantId)) {
+        newSet.delete(participantId)
+      } else {
+        newSet.add(participantId)
+      }
+      return newSet
+    })
+  }, [])
+
+  // Create audio telemetry callback for a participant - updates metrics overlay
+  const createAudioTelemetryCallback = useCallback((userId: string) => {
+    return (data: TelemetryData) => {
+      if (data.type === 'audio') {
+        setParticipantMetrics(prev => ({
+          ...prev,
+          [userId]: {
+            ...prev[userId],
+            videoLatency: prev[userId]?.videoLatency || 0,
+            videoBitrate: prev[userId]?.videoBitrate || 0,
+            audioLatency: data.latency,
+            audioBitrate: data.throughput,
+            lastUpdated: Date.now(),
+          }
+        }));
+      }
+    };
+  }, [])
+
   // Toggle local mute for a remote participant (actually unsubscribes/subscribes to audio)
   const toggleMuteParticipant = useCallback(async (participantId: string) => {
     const isMuted = mutedParticipants.has(participantId)
@@ -208,7 +247,8 @@ function App() {
 
       if (audioTrackName) {
         try {
-          const cleanup = await subscribeToAudioDatagrams(audioTrackName)
+          const onTelemetry = createAudioTelemetryCallback(participantId)
+          const cleanup = await subscribeToAudioDatagrams(audioTrackName, onTelemetry)
           audioSubscriptionCleanupsRef.current[participantId] = cleanup
           console.debug(`[App] Audio resubscription established for ${participantId}`)
         } catch (error) {
@@ -238,7 +278,7 @@ function App() {
         return newSet
       })
     }
-  }, [mutedParticipants, participants, currentRoomId])
+  }, [mutedParticipants, participants, currentRoomId, createAudioTelemetryCallback])
 
   // Toggle local video subscription for a remote participant (unsubscribes/subscribes to video)
   const toggleVideoSubscription = useCallback(async (participantId: string) => {
@@ -366,8 +406,25 @@ function App() {
       console.debug(`[App] Starting subscription for user ${userId} on track ${trackName}`);
       subscriptionsRef.current.add(userId);
 
-      // Call the API function we just wrote
-      const cleanup = await subscribeToPeer(trackName, canvas);
+      // Create telemetry callback for this participant - updates metrics overlay
+      const onTelemetry = (data: TelemetryData) => {
+        if (data.type === 'video') {
+          setParticipantMetrics(prev => ({
+            ...prev,
+            [userId]: {
+              ...prev[userId],
+              videoLatency: data.latency,
+              videoBitrate: data.throughput,
+              audioLatency: prev[userId]?.audioLatency || 0,
+              audioBitrate: prev[userId]?.audioBitrate || 0,
+              lastUpdated: Date.now(),
+            }
+          }));
+        }
+      };
+
+      // Call the API function with telemetry callback
+      const cleanup = await subscribeToPeer(trackName, canvas, onTelemetry);
       // Store cleanup
       subscriptionCleanupsRef.current[userId] = cleanup;
       console.debug(`[App] Subscription successful for ${userId}`);
@@ -1342,7 +1399,8 @@ function App() {
           if (!audioSubscriptionCleanupsRef.current[update.userId]) {
             console.debug(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
             try {
-              const cleanup = await subscribeToAudioDatagrams(audioTrackName);
+              const onTelemetry = createAudioTelemetryCallback(update.userId);
+              const cleanup = await subscribeToAudioDatagrams(audioTrackName, onTelemetry);
               audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
             } catch (error) {
               console.error(`[Queue] Audio sub failed for ${update.userId}:`, error);
@@ -2033,14 +2091,18 @@ function App() {
                     <div className="camera-name-bottom">
                       <span className="camera-name">{participant.name}</span>
                     </div>
-                    {/* Maximize button - top right - demo-timetravel style */}
+                    {/* Metrics Overlay - shows when enabled */}
+                    {metricsVisibleFor.has(participant.id) && participantMetrics[participant.id] && (
+                      <VideoMetricsOverlay metrics={participantMetrics[participant.id]} />
+                    )}
+                    {/* Control buttons - top right */}
                     <div className="camera-controls-top">
                       <button
-                        className="camera-control-btn info-btn"
-                        title={`Info about ${participant.name}`}
-                        onClick={() => {/* Info functionality to be added later */ }}
+                        className={`camera-control-btn metrics-btn ${metricsVisibleFor.has(participant.id) ? 'active' : ''}`}
+                        title={metricsVisibleFor.has(participant.id) ? `Hide ${participant.name}'s metrics` : `Show ${participant.name}'s metrics`}
+                        onClick={() => toggleMetricsVisibility(participant.id)}
                       >
-                        <Info size={14} />
+                        <BarChart2 size={14} />
                       </button>
                       <button
                         className="camera-control-btn maximize-btn"

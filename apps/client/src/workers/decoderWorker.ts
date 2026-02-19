@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { ExtensionHeader, ExtensionHeaders } from 'moqtail-ts/model'
+import { ExtensionHeader, ExtensionHeaders } from 'moqtail-ts'
 
 let ctx: OffscreenCanvasRenderingContext2D | null = null
 let videoDecoder: VideoDecoder | null = null
@@ -204,7 +204,8 @@ self.onmessage = async (e) => {
     const decodingTime = end - start
 
     // Send consolidated video telemetry
-    const glassLatency = serverTimestamp ? serverTimestamp + decodingTime - timestamp : 0
+    // timestamp is capture timestamp (Unix epoch ms), use Date.now() for proper latency calculation
+    const glassLatency = timestamp > 0 ? Date.now() - timestamp + decodingTime : 0
     self.postMessage({
       type: 'video-telemetry',
       latency: glassLatency,
@@ -269,7 +270,8 @@ self.onmessage = async (e) => {
     }
 
     // Send consolidated audio telemetry
-    const glassLatency = serverTimestamp ? performance.now() - timestamp : 0
+    // timestamp is capture timestamp (Unix epoch ms), use Date.now() for proper latency calculation
+    const glassLatency = timestamp > 0 ? Date.now() - timestamp : 0
     self.postMessage({
       type: 'audio-telemetry',
       latency: glassLatency,

@@ -428,7 +428,8 @@ function isConfigChanged(oldConfig: Uint8Array | null, newConfig: Uint8Array): b
 
 export const subscribeToPeer = async (
   trackNameStr: string,
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  onTelemetry?: (data: TelemetryData) => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
   let stop = false;
@@ -438,7 +439,10 @@ export const subscribeToPeer = async (
   const parts = trackNameStr.split('/');
   const trackName = parts.pop() || '';
   const namespaceStr = parts.join('/');
-
+  
+  // Telemetry tracking
+  let lastTelemetryTime = performance.now();
+  let bytesSinceLastTelemetry = 0;
   console.log('[moq-api] subscribeToPeer | Subscribing to peer track:', trackNameStr, trackName, namespaceStr);
 
   const namespace = Tuple.fromUtf8Path(namespaceStr);
@@ -566,6 +570,23 @@ export const subscribeToPeer = async (
 
               try {
                 decoder.decode(chunk);
+                
+                // Emit telemetry
+                bytesSinceLastTelemetry += moqtObject.payload.length;
+                const now = performance.now();
+                if (now - lastTelemetryTime >= 1000 && onTelemetry) {
+                  // timestampHeader.timestamp is Unix epoch ms, so use Date.now() for latency
+                  const latency = timestampHeader?.timestamp 
+                    ? Date.now() - Number(timestampHeader.timestamp) 
+                    : 0;
+                  onTelemetry({
+                    type: 'video',
+                    latency: latency,
+                    throughput: bytesSinceLastTelemetry * 8 / 1000, // Kbps
+                  });
+                  bytesSinceLastTelemetry = 0;
+                  lastTelemetryTime = now;
+                }
               } catch (e) {
                 console.warn('[moq-api] subscribeToPeer | Decode error (skipping frame):', e);
               }
@@ -681,8 +702,15 @@ export const subscribeToChat = async (
   }
 };
 
+export interface TelemetryData {
+  type: 'video' | 'audio';
+  latency: number;
+  throughput: number;
+}
+
 export const subscribeToAudioDatagrams = async (
-  trackNameStr: string
+  trackNameStr: string,
+  onTelemetry?: (data: TelemetryData) => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
   let subscriptionRequestId: bigint | undefined;
@@ -726,6 +754,12 @@ export const subscribeToAudioDatagrams = async (
     if (event.data.type === 'audio') {
       // samples is already Float32Array (transferred from worker)
       pcmPlayerNode.port.postMessage(event.data.samples);
+    } else if (event.data.type === 'audio-telemetry' && onTelemetry) {
+      onTelemetry({
+        type: 'audio',
+        latency: event.data.latency,
+        throughput: event.data.throughput,
+      });
     }
   };
 
