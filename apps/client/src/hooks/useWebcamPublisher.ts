@@ -24,7 +24,7 @@ import {
   LiveTrackSource,
   PublishNamespaceError,
   ExtensionHeaders,
-} from 'moqtail-ts';
+} from 'moqtail';
 
 // Vite-compatible worklet URL import
 import PCMPlayerProcessorURL from '../workers/pcmPlayerProcessor?url';
