@@ -29,6 +29,7 @@ import {
   unsubscribeAll,
   getLiveTrackInitData,
   watchRoomNamespace,
+  decodeVideoStream,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -368,10 +369,10 @@ function App() {
       subscriptionsRef.current.add(userId);
 
       // Call the API function we just wrote
-      const cleanup = await subscribeToPeer(trackName, canvas);
+      // const cleanup = await subscribeToPeer(trackName, canvas);
       // Store cleanup
-      subscriptionCleanupsRef.current[userId] = cleanup;
-      console.debug(`[App] Subscription successful for ${userId}`);
+      // subscriptionCleanupsRef.current[userId] = cleanup;
+      // console.debug(`[App] Subscription successful for ${userId}`);
 
     } catch (err) {
       console.error(`[App] Failed to subscribe to ${userId}:`, err);
@@ -391,16 +392,44 @@ function App() {
       try {
         cleanupNamespaceWatcher = await watchRoomNamespace(
           roomState.roomId,
-          (userId, trackType, trackNameStr) => {
+          (userId, trackType, trackNameStr, stream) => {
             if (userId === roomState?.userId) return; // Ignore our own tracks
 
             const previousOperation = subscriberOperationQueues.current[userId] || Promise.resolve();
             const nextOperation = previousOperation.then(async () => {
               if (trackType === 'video' && !subscriptionCleanupsRef.current[userId]) {
                 const canvas = remoteCanvasRefs.current[userId];
-                if (canvas) {
+                setParticipants(prev =>
+                  prev.map(p =>
+                    p.id === userId
+                      ? {
+                        ...p,
+                        isCameraOn: true,
+                        isMicOn: p.isMicOn,
+                        videoTrackName: trackNameStr,
+                        audioTrackName: p.audioTrackName,
+                      }
+                      : p
+                  )
+                );
+
+                setRoomState(prev => {
+                  if (!prev) return prev;
+                  return {
+                    ...prev,
+                    users: prev.users.map(u =>
+                      u.id === userId
+                        ? { ...u, isCameraOn: true, isMicOn: u.isMicOn }
+                        : u
+                    ),
+                  };
+                });
+
+                if (canvas && stream) {
                   console.log(`[Queue] Triggering MOQT Video Sub for ${userId}`);
                   // await handleRemoteSubscription(userId, trackNameStr, canvas).catch(e => console.error(e));
+                  const cleanup = decodeVideoStream(stream, canvas, trackNameStr);
+                  subscriptionCleanupsRef.current[userId] = cleanup;
                 }
               } else if (trackType === 'audio' && !audioSubscriptionCleanupsRef.current[userId]) {
                 console.log(`[Queue] Triggering MOQT Audio Sub for ${userId}`);

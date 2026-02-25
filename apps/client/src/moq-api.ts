@@ -34,6 +34,7 @@ import {
   MoqtObject,
   ExtensionHeaders,
   ExtensionHeader,
+  PublishOk,
 } from 'moqtail-ts';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
@@ -371,32 +372,60 @@ export const unsubscribeAll = async (): Promise<void> => {
 
 export const watchRoomNamespace = async (
   roomId: string,
-  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string) => void
+  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string, stream?: ReadableStream<MoqtObject>) => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
   const namespaceStr = `watchparty/${roomId}`;
 
   console.log(`[moq-api] Initiating watchRoomNamespace for: ${namespaceStr}`);
 
-  client.onPeerPublish = (msg) => {
-    // 1. Decode the track name from the comma-numbers string
-    const decodedName = msg.trackName.includes(',') 
-      ? new TextDecoder().decode(Uint8Array.from(msg.trackName.split(',').map(Number)))
-      : msg.trackName;
+  client.onPeerPublish = async (msg, stream) => {
+    // 1. Decode the track name directly from the new FullTrackName object
+    const nameRaw = msg.fullTrackName.name;
+    const decodedName = typeof nameRaw === 'string'
+      ? nameRaw
+      : new TextDecoder().decode(nameRaw);
 
-    const trackNameStr = `${msg.trackNamespace.toUtf8Path()}/${decodedName}`;
-    
-    // 2. Remove leading slash if it exists so parts[0] is 'watchparty'
+    // 2. Combine the namespace path and the decoded track name
+    const namespacePath = msg.fullTrackName.namespace.toUtf8Path();
+    const trackNameStr = `${namespacePath}/${decodedName}`;
+
+    // 3. Remove leading slash if it exists so parts[0] is 'watchparty'
     const cleanPath = trackNameStr.startsWith('/') ? trackNameStr.slice(1) : trackNameStr;
     const parts = cleanPath.split('/');
-    
-    // 3. Now the indices match your logic
+
+    // 4. Now the indices match your logic
     if (parts.length >= 4 && parts[0] === 'watchparty' && parts[1] === roomId) {
       const userId = parts[2];
       const trackType = parts[3] as 'video' | 'audio' | 'text';
-      
+
       console.log(`[moq-api] 🚨 DISCOVERED PEER TRACK VIA IN-BAND PUBLISH: ${cleanPath}`);
-      onTrackDiscovered(userId, trackType, cleanPath);
+      onTrackDiscovered(userId, trackType, cleanPath, stream);
+
+      if (trackType === 'video') {
+        console.log(`[moq-api] Accepting pushed video track: ${cleanPath}`)
+
+        // 1. Open the local data valve for the incoming push
+        const incomingStream = client.acceptPushedTrack(msg)
+
+        // 2. Send PublishOk back to authorize the flow 
+        // (Construct this according to your library's PublishOk definition)
+        const publishOk = new PublishOk(
+          msg.requestId,
+          1,
+          255,
+          GroupOrder.Ascending,
+          FilterType.LatestObject,
+          undefined,
+          undefined,
+          []
+        )
+        await client.controlStream.send(publishOk)
+
+        // 3. Hand the stream off to your media player pipeline
+        // You can reuse the exact same reader loop you used for handleRemoteSubscription
+        
+      }
     } else {
       // This will now only fire for actual unrelated tracks
       console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
@@ -404,7 +433,7 @@ export const watchRoomNamespace = async (
   };
 
   const prefix = Tuple.fromUtf8Path(namespaceStr);
-  
+
   try {
     // Add a 5-second timeout safeguard
     await Promise.race([
@@ -422,6 +451,7 @@ export const watchRoomNamespace = async (
     console.log(`[moq-api] Stopped watching namespace: ${namespaceStr}`);
   };
 };
+
 export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: ((data: Uint8Array<ArrayBufferLike>) => void) | undefined = undefined): Promise<void> => {
   console.log('[moq-api] Subscribing to demo track:', fullTrackName);
   const client = await getMOQClient();
@@ -887,3 +917,110 @@ if (typeof window !== 'undefined') {
     disconnectMOQ().catch((e) => console.error('[moq-api] error in disconnectMOQ', e));
   });
 }
+
+export const decodeVideoStream = (
+  stream: ReadableStream<MoqtObject>,
+  canvas: HTMLCanvasElement,
+  trackNameStr: string
+): () => void => {
+  let stop = false;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not get canvas context');
+
+  const reader = stream.getReader();
+  let activeConfig: Uint8Array | null = null;
+  let isConfigured = false;
+  
+  let reinit_decoder = false;
+
+  const initDecoder = () => {
+    return new VideoDecoder({
+      output: (frame) => {
+        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+          canvas.width = frame.displayWidth;
+          canvas.height = frame.displayHeight;
+        }
+        ctx.drawImage(frame, 0, 0);
+        frame.close();
+      },
+      error: (e) => {
+        reinit_decoder = true;
+        console.error('[moq-api] Decoder error for track', trackNameStr, e);
+      }
+    });
+  };
+
+  let decoder = initDecoder();
+
+  (async () => {
+    try {
+      while (!stop) {
+        if (reinit_decoder) {
+          console.warn('[moq-api] Reinitializing VideoDecoder for', trackNameStr);
+          decoder = initDecoder();
+          reinit_decoder = false;
+        }
+
+        const { done, value: moqtObject } = await reader.read();
+        if (done) break;
+
+        if (moqtObject && moqtObject.payload) {
+          const headers = ExtensionHeaders.fromKeyValuePairs(moqtObject.extensionHeaders ?? []);
+          const configHeader = headers.find((h) => ExtensionHeader.isVideoConfig(h));
+          const isKey = headers.some((h) => ExtensionHeader.isVideoFrameMarking(h) && h.value === 1n);
+          const timestampHeader = headers.find((ts) => ExtensionHeader.isCaptureTimestamp(ts));
+
+          let chunkTimestamp = 0;
+          if (timestampHeader && timestampHeader.timestamp != null) {
+            chunkTimestamp = Number(timestampHeader.timestamp) * 1000;
+          } else {
+            chunkTimestamp = Number(moqtObject.location.group) * 1000000 + Number(moqtObject.location.object) * 33000;
+          }
+
+          if (configHeader?.config) {
+            if (isConfigChanged(activeConfig, configHeader.config) || reinit_decoder) {
+              decoder.configure({
+                codec: 'avc1.42001f',
+                description: configHeader.config,
+                optimizeForLatency: true,
+              });
+              activeConfig = configHeader.config;
+              isConfigured = true;
+              reinit_decoder = false;
+            }
+          }
+
+          if (decoder.state === "configured") {
+            const chunk = new EncodedVideoChunk({
+              type: isKey ? 'key' : 'delta',
+              timestamp: chunkTimestamp,
+              data: new Uint8Array(moqtObject.payload),
+            });
+            try {
+              decoder.decode(chunk);
+            } catch (e) {
+              console.warn('[moq-api] Decode error (skipping frame):', e);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[moq-api] Error reading peer stream:', err);
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+
+  return () => {
+    stop = true;
+    if (decoder.state === 'configured') {
+      decoder.flush().then(() => {
+        if (decoder.state !== 'closed') decoder.close();
+      }).catch(() => {
+        if (decoder.state !== 'closed') decoder.close();
+      });
+    } else if (decoder.state !== 'closed') {
+      decoder.close();
+    }
+  };
+};
