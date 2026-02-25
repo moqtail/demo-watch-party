@@ -51,6 +51,10 @@ let publisherClient: MOQtailClient | null = null;
 const audioTrackAliasCache = new Map<string, bigint>();
 let audioNamespacePublished = new Set<string>();
 
+let videoTrackAlias : bigint
+let audioTrackAlias : bigint
+let textTrackAlias : bigint
+
 export async function initializePublisherSession(
   moqClient: MOQtailClient,
   roomId: string,
@@ -71,19 +75,20 @@ export async function initializePublisherSession(
 
   await moqClient.publishNamespace(fullVideoName.namespace);
 
-let trackAlias = BigInt(Math.floor(Math.random() * 100000) + 1000)
+  videoTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 1000)
 
   moqClient.addOrUpdateTrack({
     fullTrackName: fullVideoName,
     forwardingPreference: ObjectForwardingPreference.Subgroup,
     trackSource: { live: new LiveTrackSource(videoStream) },
     publisherPriority: 128,
-    // Fix alias to be consistent (e.g. derive from numeric ID or just fixed random)
-    trackAlias,
+    trackAlias: videoTrackAlias,
   });
-  moqClient.publish(fullVideoName, true, trackAlias)
+  moqClient.publish(fullVideoName, true, videoTrackAlias)
 
   // --- Setup Audio Track ---
+
+  audioTrackAlias = videoTrackAlias + BigInt(1)
   let aCtrl: ReadableStreamDefaultController<MoqtObject>;
   const audioStream = new ReadableStream<MoqtObject>({
     start(c) { aCtrl = c; }
@@ -97,11 +102,13 @@ let trackAlias = BigInt(Math.floor(Math.random() * 100000) + 1000)
     forwardingPreference: ObjectForwardingPreference.Subgroup,
     trackSource: { live: new LiveTrackSource(audioStream) },
     publisherPriority: 128,
-    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 2000),
+    trackAlias: audioTrackAlias,
   });
 
+  moqClient.publish(fullAudioName, true, audioTrackAlias)
   // --- Setup Chat Track ---
 
+  textTrackAlias = videoTrackAlias + BigInt(2)
   let cCtrl: ReadableStreamDefaultController<MoqtObject>;
   const chatStream = new ReadableStream<MoqtObject>({
     start(c) { cCtrl = c; }
@@ -115,8 +122,10 @@ let trackAlias = BigInt(Math.floor(Math.random() * 100000) + 1000)
     forwardingPreference: ObjectForwardingPreference.Subgroup,
     trackSource: { live: new LiveTrackSource(chatStream) },
     publisherPriority: 128,
-    trackAlias: BigInt(Math.floor(Math.random() * 100000) + 3000), // Random alias
+    trackAlias: textTrackAlias, 
   });
+
+  moqClient.publish(fullChatName, true, textTrackAlias)
 
   currentSession = {
     videoController: vCtrl!,
@@ -133,6 +142,14 @@ let trackAlias = BigInt(Math.floor(Math.random() * 100000) + 1000)
   console.log('[WebcamPublisher] Persistent tracks initialized.');
 }
 
+export function publishTrack (
+  moqClient: MOQtailClient,
+  trackPath: string
+) {
+
+  const fullVideoName = createFullTrackName(trackPath);
+   moqClient.publish(fullVideoName, true, videoTrackAlias)
+}
 
 /**
  * Connect to the MOQT relay for publishing
@@ -330,41 +347,7 @@ export async function startAudioPublisher(
     audioTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 2000);
     audioTrackAliasCache.set(trackPath, audioTrackAlias);
   }
-  console.log('[WebcamPublisher] Using audio track alias:', audioTrackAlias, isFirstTime ? '(new)' : '(cached)');
-
-  // Only register track if first time
-  if (isFirstTime) {
-    moqClient.addOrUpdateTrack({
-      fullTrackName,
-      forwardingPreference: ObjectForwardingPreference.Datagram,
-      trackSource: { live: new LiveTrackSource(new ReadableStream({ start() {} })) },
-      publisherPriority: 128,
-      trackAlias: audioTrackAlias,
-    });
-  }
-
-  // Only publish namespace if not already published
-  const namespaceKey = fullTrackName.namespace.toString();
-  if (!audioNamespacePublished.has(namespaceKey)) {
-    try {
-      const publishResult = await moqClient.publishNamespace(fullTrackName.namespace);
-      if (publishResult instanceof PublishNamespaceError) {
-        console.warn('[WebcamPublisher] PublishNamespace error:', publishResult);
-      } else {
-        console.log('[WebcamPublisher] Audio namespace published successfully (datagrams)');
-        audioNamespacePublished.add(namespaceKey);
-      }
-    } catch (error) {
-      console.warn('[WebcamPublisher] Audio publishNamespace failed (may already be published):', error);
-      // Mark as published anyway to avoid retrying
-      audioNamespacePublished.add(namespaceKey);
-    }
-  } else {
-    console.log('[WebcamPublisher] Audio namespace already published, skipping');
-  }
-
-  console.log('[WebcamPublisher] Registered audio track for datagrams:', trackPath, 'alias:', audioTrackAlias);
-
+  
   // Create AudioEncoder
   const config = window.appSettings.audioEncoderConfig;
   let datagramCount = 0;

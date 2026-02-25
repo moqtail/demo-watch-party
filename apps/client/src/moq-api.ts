@@ -421,13 +421,28 @@ export const watchRoomNamespace = async (
           []
         )
         await client.controlStream.send(publishOk)
+      }
+      else if(trackType === 'text'){
+        console.log(`[moq-api] Accepting pushed text track: ${cleanPath}`)
 
-        // 3. Hand the stream off to your media player pipeline
-        // You can reuse the exact same reader loop you used for handleRemoteSubscription
-        
+        // 1. Open the local data valve for the incoming push
+        const incomingStream = client.acceptPushedTrack(msg)
+
+        // 2. Send PublishOk back to authorize the flow 
+        // (Construct this according to your library's PublishOk definition)
+        const publishOk = new PublishOk(
+          msg.requestId,
+          1,
+          255,
+          GroupOrder.Ascending,
+          FilterType.LatestObject,
+          undefined,
+          undefined,
+          []
+        )
+        await client.controlStream.send(publishOk)
       }
     } else {
-      // This will now only fire for actual unrelated tracks
       console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
     }
   };
@@ -694,73 +709,6 @@ export const subscribeToPeer = async (
 
   } catch (e) {
     console.error('[moq-api] subscribeToPeer | Subscribe failed:', e);
-    throw e;
-  }
-};
-
-export const subscribeToChat = async (
-  trackNameStr: string,
-  onMessage: (text: string) => void
-): Promise<() => void> => {
-  const client = await getMOQClient();
-  let stop = false;
-  let subscriptionRequestId: bigint | undefined;
-  const parts = trackNameStr.split('/');
-  const trackName = parts.pop() || '';
-  const namespaceStr = parts.join('/');
-
-  const namespace = Tuple.fromUtf8Path(namespaceStr);
-  const fullTrackName = FullTrackName.tryNew(namespace, trackName);
-
-  console.log('[moq-api] Subscribing to Chat:', trackNameStr, trackName, namespaceStr);
-
-  try {
-    const res = await client.subscribe({
-      fullTrackName,
-      priority: 16,
-      groupOrder: GroupOrder.Original,
-      filterType: FilterType.LatestObject, // Get latest messages
-      forward: true,
-    });
-
-    if (res instanceof SubscribeError) {
-      throw new Error(`Chat Subscribe refused: ${res.errorCode} - ${res.errorReason.phrase}`);
-    }
-
-    subscriptionRequestId = res.requestId;
-    activeSubscriptionIds.add(subscriptionRequestId);
-    const reader = res.stream.getReader();
-    const decoder = new TextDecoder();
-
-    (async () => {
-      try {
-        while (!stop) {
-          const { done, value: moqtObject } = await reader.read();
-          if (done) break;
-
-          if (moqtObject && moqtObject.payload) {
-            const text = decoder.decode(moqtObject.payload);
-            onMessage(text);
-          }
-        }
-      } catch (err) {
-        console.error('[moq-api] Chat stream error:', err);
-      } finally {
-        reader.releaseLock();
-      }
-    })();
-
-    return () => {
-      console.log('[moq-api] Cleaning up chat subscription for:', trackNameStr);
-      stop = true;
-      if (subscriptionRequestId !== undefined) {
-        client.unsubscribe(subscriptionRequestId).catch(() => { });
-        activeSubscriptionIds.delete(subscriptionRequestId);
-      }
-    };
-
-  } catch (e) {
-    console.error('[moq-api] Chat subscribe failed:', e);
     throw e;
   }
 };
