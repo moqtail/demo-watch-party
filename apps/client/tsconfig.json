@@ -7,7 +7,7 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "moqtail-ts": ["../../libs/moqtail-ts/src"]
+      "moqtail-ts": ["../../moqtail/libs/moqtail-ts/src"]
     }
   }
 }

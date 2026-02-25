@@ -402,14 +402,14 @@ export const watchRoomNamespace = async (
       console.log(`[moq-api] 🚨 DISCOVERED PEER TRACK VIA IN-BAND PUBLISH: ${cleanPath}`);
       onTrackDiscovered(userId, trackType, cleanPath, stream);
 
-      if (trackType === 'video') {
-        console.log(`[moq-api] Accepting pushed video track: ${cleanPath}`)
+      // UNIFIED BLOCK: Authorize Video, Text AND Audio!
+      if (trackType === 'video' || trackType === 'text' || trackType === 'audio') {
+        console.log(`[moq-api] Accepting pushed ${trackType} track: ${cleanPath}`);
+        
+        // 1. Open local data valve (Crucial for Audio so the client maps the datagram Track Alias!)
+        const incomingStream = client.acceptPushedTrack(msg);
 
-        // 1. Open the local data valve for the incoming push
-        const incomingStream = client.acceptPushedTrack(msg)
-
-        // 2. Send PublishOk back to authorize the flow 
-        // (Construct this according to your library's PublishOk definition)
+        // 2. Send PublishOk back to authorize the flow
         const publishOk = new PublishOk(
           msg.requestId,
           1,
@@ -419,32 +419,13 @@ export const watchRoomNamespace = async (
           undefined,
           undefined,
           []
-        )
-        await client.controlStream.send(publishOk)
-      }
-      else if(trackType === 'text'){
-        console.log(`[moq-api] Accepting pushed text track: ${cleanPath}`)
-
-        // 1. Open the local data valve for the incoming push
-        const incomingStream = client.acceptPushedTrack(msg)
-
-        // 2. Send PublishOk back to authorize the flow 
-        // (Construct this according to your library's PublishOk definition)
-        const publishOk = new PublishOk(
-          msg.requestId,
-          1,
-          255,
-          GroupOrder.Ascending,
-          FilterType.LatestObject,
-          undefined,
-          undefined,
-          []
-        )
-        await client.controlStream.send(publishOk)
+        );
+        await client.controlStream.send(publishOk);
       }
     } else {
       console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
     }
+  
   };
 
   const prefix = Tuple.fromUtf8Path(namespaceStr);
@@ -835,6 +816,75 @@ export const subscribeToAudioDatagrams = async (
 
   } catch (e) {
     console.error('[moq-api] Audio datagram subscribe failed:', e);
+    datagramHandlers.delete(trackNameStr);
+    worker.terminate();
+    if (audioContext.state !== 'closed') audioContext.close();
+    throw e;
+  }
+};
+
+export const acceptAudioPublishDatagrams = async (
+  trackNameStr: string
+): Promise<() => void> => {
+  const client = await getMOQClient();
+
+  console.log('[moq-api] Accepting Audio Datagrams locally (No Subscribe):', trackNameStr);
+
+  // Initialize worker for audio-only mode
+  const worker = new DecoderWorker();
+  worker.postMessage({
+    type: 'init-audio-only',
+    decoderConfig: { codec: 'opus', sampleRate: 48000, numberOfChannels: 1 }
+  });
+
+  // Setup AudioContext with AudioWorklet
+  const audioContext = new AudioContext({ sampleRate: 48000 });
+  if (audioContext.state === 'suspended') {
+    await audioContext.resume();
+  }
+
+  await audioContext.audioWorklet.addModule(PCMPlayerProcessorURL);
+  const pcmPlayerNode = new AudioWorkletNode(audioContext, 'pcm-player-processor');
+  pcmPlayerNode.connect(audioContext.destination);
+
+  worker.onmessage = (event) => {
+    if (event.data.type === 'audio') {
+      pcmPlayerNode.port.postMessage(event.data.samples);
+    }
+  };
+
+  let datagramCount = 0;
+  
+  // Register handler for this track's datagrams
+  const handler: DatagramHandler = (moqtObject: MoqtObject) => {
+    datagramCount++;
+    if (datagramCount <= 10 || datagramCount % 100 === 0) {
+      console.log(`[moq-api] Received Audio datagram #${datagramCount}`);
+    }
+
+    const payloadCopy = new Uint8Array(moqtObject.payload!);
+    worker.postMessage({
+      type: 'moq-audio',
+      payload: { payload: payloadCopy },
+      extensions: moqtObject.extensionHeaders,
+      serverTimestamp: performance.now(),
+    }, [payloadCopy.buffer]);
+  };
+
+  try {
+    datagramHandlers.set(trackNameStr, handler);
+    
+    await ensureGlobalDatagramReader(client);
+    return () => {
+      console.log(`[moq-api] Cleaning up audio datagram handler for: ${trackNameStr}`);
+      datagramHandlers.delete(trackNameStr);
+      pcmPlayerNode.disconnect();
+      worker.terminate();
+      if (audioContext.state !== 'closed') audioContext.close();
+    };
+
+  } catch (e) {
+    console.error('[moq-api] Audio datagram setup failed:', e);
     datagramHandlers.delete(trackNameStr);
     worker.terminate();
     if (audioContext.state !== 'closed') audioContext.close();

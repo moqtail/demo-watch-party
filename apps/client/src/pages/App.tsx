@@ -29,6 +29,7 @@ import {
   getLiveTrackInitData,
   watchRoomNamespace,
   decodeVideoStream,
+  acceptAudioPublishDatagrams,
 } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
@@ -430,6 +431,24 @@ function App() {
                   }
                 })();
               }
+            }
+
+            if (trackType === 'audio' ) {
+              if (audioSubscriptionCleanupsRef.current[userId]) {
+                audioSubscriptionCleanupsRef.current[userId]();
+                delete audioSubscriptionCleanupsRef.current[userId];
+              }
+
+              console.log(`[App] Triggering local MOQT Audio setup for ${userId}`);
+              
+              acceptAudioPublishDatagrams(trackNameStr)
+                .then(cleanup => {
+                  audioSubscriptionCleanupsRef.current[userId] = cleanup;
+                  console.debug(`[App] Local Audio datagrams hooked up for ${userId}`);
+                })
+                .catch(err => {
+                  console.error(`[App] Failed to hook up audio for ${userId}:`, err);
+                });
             }
           }
         );
