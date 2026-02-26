@@ -405,7 +405,7 @@ export const watchRoomNamespace = async (
       // UNIFIED BLOCK: Authorize Video, Text AND Audio!
       if (trackType === 'video' || trackType === 'text' || trackType === 'audio') {
         console.log(`[moq-api] Accepting pushed ${trackType} track: ${cleanPath}`);
-        
+
         // 1. Open local data valve (Crucial for Audio so the client maps the datagram Track Alias!)
         const incomingStream = client.acceptPushedTrack(msg);
 
@@ -425,7 +425,7 @@ export const watchRoomNamespace = async (
     } else {
       console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
     }
-  
+
   };
 
   const prefix = Tuple.fromUtf8Path(namespaceStr);
@@ -839,6 +839,7 @@ export const acceptAudioPublishDatagrams = async (
 
   // Setup AudioContext with AudioWorklet
   const audioContext = new AudioContext({ sampleRate: 48000 });
+  console.log(`[Audio Debug] 🔊 AudioContext initial state: ${audioContext.state}`);
   if (audioContext.state === 'suspended') {
     await audioContext.resume();
   }
@@ -846,15 +847,22 @@ export const acceptAudioPublishDatagrams = async (
   await audioContext.audioWorklet.addModule(PCMPlayerProcessorURL);
   const pcmPlayerNode = new AudioWorkletNode(audioContext, 'pcm-player-processor');
   pcmPlayerNode.connect(audioContext.destination);
-
+  let decodedFramesCount = 0;
   worker.onmessage = (event) => {
     if (event.data.type === 'audio') {
+      decodedFramesCount++;
+      if (decodedFramesCount % 50 === 0) {
+        // --- WORKER RETURN LOG ---
+        console.log(`[Audio Debug] 🎹 Worker successfully decoded frame #${decodedFramesCount}. Sending to speakers!`);
+      }
       pcmPlayerNode.port.postMessage(event.data.samples);
+    } else if (event.data.type === 'error') {
+      console.error(`[Audio Debug] ❌ Worker decoding error:`, event.data.error);
     }
   };
 
   let datagramCount = 0;
-  
+
   // Register handler for this track's datagrams
   const handler: DatagramHandler = (moqtObject: MoqtObject) => {
     datagramCount++;
@@ -873,7 +881,7 @@ export const acceptAudioPublishDatagrams = async (
 
   try {
     datagramHandlers.set(trackNameStr, handler);
-    
+
     await ensureGlobalDatagramReader(client);
     return () => {
       console.log(`[moq-api] Cleaning up audio datagram handler for: ${trackNameStr}`);
@@ -928,7 +936,7 @@ export const decodeVideoStream = (
   const reader = stream.getReader();
   let activeConfig: Uint8Array | null = null;
   let isConfigured = false;
-  
+
   let reinit_decoder = false;
 
   const initDecoder = () => {
