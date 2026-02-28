@@ -99,7 +99,7 @@ export async function initializePublisherSession(
 
   moqClient.addOrUpdateTrack({
     fullTrackName: fullAudioName,
-    forwardingPreference: ObjectForwardingPreference.Subgroup,
+    forwardingPreference: ObjectForwardingPreference.Datagram,
     trackSource: { live: new LiveTrackSource(audioStream) },
     publisherPriority: 128,
     trackAlias: audioTrackAlias,
