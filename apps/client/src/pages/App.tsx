@@ -339,6 +339,42 @@ function App() {
     })
   }, [videoUnsubscribedParticipants, participants, currentRoomId])
 
+  const waitForCanvas = async (userId: string, timeoutMs = 5000): Promise<HTMLCanvasElement> => {
+    const startTime = Date.now();
+    return new Promise((resolve, reject) => {
+      const checkElement = () => {
+        const canvas = remoteCanvasRefs.current[userId];
+        if (canvas) {
+          resolve(canvas);
+        } else if (Date.now() - startTime > timeoutMs) {
+          reject(new Error(`[App] Timeout waiting for canvas for user ${userId}`));
+        } else {
+          // Syncs perfectly with React's render cycle
+          requestAnimationFrame(checkElement);
+        }
+      };
+      checkElement();
+    });
+  };
+
+  // 2. Helper to block until the User is populated in room state (fixes the chat UUID issue)
+  const waitForParticipant = async (userId: string, timeoutMs = 5000): Promise<any> => {
+    const startTime = Date.now();
+    return new Promise((resolve) => {
+      const checkUser = () => {
+        const user = roomStateRef.current?.users.find(u => u.id === userId);
+        if (user) {
+          resolve(user);
+        } else if (Date.now() - startTime > timeoutMs) {
+          resolve({ id: userId, name: userId }); // Fallback to UUID if it truly times out
+        } else {
+          requestAnimationFrame(checkUser);
+        }
+      };
+      checkUser();
+    });
+  };
+
   // Namespace subscription and participant publish handler
   useEffect(() => {
     console.log(`[App] MOQT Watcher Hook triggered. RoomID: ${roomState?.roomId}, UserID: ${roomState?.userId}`);
@@ -381,11 +417,15 @@ function App() {
                 };
               });
 
-              if (canvas && stream) {
-                const cleanup = decodeVideoStream(stream, canvas, trackNameStr);
-                subscriptionCleanupsRef.current[userId] = () => {
-                  cleanup();
-                }
+              if (stream) {
+                // 2. Cleanly "block" until React renders the canvas!
+                waitForCanvas(userId)
+                  .then((canvas) => {
+                    console.log(`[App] Canvas mounted for ${userId}! Wiring up video.`);
+                    const cleanup = decodeVideoStream(stream, canvas, trackNameStr);
+                    subscriptionCleanupsRef.current[userId] = cleanup;
+                  })
+                  .catch((err) => console.error(err));
               }
             }
 
@@ -411,16 +451,12 @@ function App() {
                       if (moqtObject && moqtObject.payload) {
                         const text = new TextDecoder().decode(moqtObject.payload);
 
-                        setChatHistory(prev => {
-                          const latestUsers = roomStateRef.current?.users || [];
-                          const senderUser = latestUsers.find(u => u.id === userId);
-                          const senderName = senderUser ? senderUser.name : userId;
-                          
-                          return [...prev, {
-                          sender: senderName,
+                        const senderUser = await waitForParticipant(userId);
+                        setChatHistory(prev => [...prev, {
+                          sender: senderUser.name,
                           text: text,
                           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                        }]});
+                        }]);
                       }
                     }
                   } catch (err) {
@@ -433,14 +469,14 @@ function App() {
               }
             }
 
-            if (trackType === 'audio' ) {
+            if (trackType === 'audio') {
               if (audioSubscriptionCleanupsRef.current[userId]) {
                 audioSubscriptionCleanupsRef.current[userId]();
                 delete audioSubscriptionCleanupsRef.current[userId];
               }
 
               console.log(`[App] Triggering local MOQT Audio setup for ${userId}`);
-              
+
               acceptAudioPublishDatagrams(trackNameStr)
                 .then(cleanup => {
                   audioSubscriptionCleanupsRef.current[userId] = cleanup;
