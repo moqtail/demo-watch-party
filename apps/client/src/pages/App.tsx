@@ -47,7 +47,9 @@ import {
   disconnectPublisher,
   initializePublisherSession,
   sendChatMessage,
-  publishTrack,
+  getPublisherClient,
+  startVideoPublishing,
+  stopVideoPublishing,
 } from '../hooks/useWebcamPublisher'
 import '../MP4Requester.css'
 import './App.css'
@@ -486,7 +488,45 @@ function App() {
                   console.error(`[App] Failed to hook up audio for ${userId}:`, err);
                 });
             }
+          },
+
+          (userId, trackType) => {
+            if (trackType === 'video') {
+              // 1. Run the cleanup function to destroy the VideoDecoder
+              if (subscriptionCleanupsRef.current[userId]) {
+                subscriptionCleanupsRef.current[userId]();
+                delete subscriptionCleanupsRef.current[userId];
+              }
+
+              // 2. Clear the frozen frame on the canvas (paint it gray/black)
+              const canvas = remoteCanvasRefs.current[userId];
+              if (canvas) {
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                  ctx.fillStyle = '#1f2937'; // Tailwind gray-800
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                }
+              }
+
+              // 3. Update React state to hide the camera icon
+              setParticipants(prev =>
+                prev.map(p => p.id === userId ? { ...p, isCameraOn: false } : p)
+              );
+              setRoomState(prev => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  users: prev.users.map(u => u.id === userId ? { ...u, isCameraOn: false } : u),
+                };
+              });
+            } else if (trackType === 'audio') {
+              if (audioSubscriptionCleanupsRef.current[userId]) {
+                audioSubscriptionCleanupsRef.current[userId]();
+                delete audioSubscriptionCleanupsRef.current[userId];
+              }
+            }
           }
+
         );
       } catch (error) {
         console.error("[App] Failed to initialize namespace watcher:", error);
@@ -1230,29 +1270,40 @@ function App() {
     syncService.sendMessage(message)
   }, [syncService, roomState, isCameraOn, isMicOn])
 
-  const handleToggleCamera = useCallback(async () => {
+const handleToggleCamera = useCallback(async () => {
     if (!currentRoomId || !roomState?.userId) return
 
     await localActionQueue.current.add('local-camera', async () => {
+      const publisherClient = getPublisherClient();
 
       const isPublishing = !!videoPublisherRef.current
       if (isPublishing) {
-        // Stop camera
+        // --- TURN OFF LOGIC ---
+        
+        // 1. Stop pushing frames
         if (videoPublisherRef.current) {
           await videoPublisherRef.current.stop()
           videoPublisherRef.current = null
         }
 
-        // Stop video track
+        // 2. Tear down the track via MOQ (Triggers the freeze-frame clear on other clients!)
+        if (publisherClient) {
+          await stopVideoPublishing(publisherClient);
+        }
+
+        // 3. Stop local media tracks
         if (localStreamRef.current) {
           localStreamRef.current.getVideoTracks().forEach(track => {
             track.stop();
             localStreamRef.current?.removeTrack(track)
           })
-          localStreamRef.current = null
+          
+          // Only nullify the whole stream if the mic is also off
+          if (localStreamRef.current.getAudioTracks().length === 0) {
+            localStreamRef.current = null;
+          }
         }
 
-        // Clear local video preview
         if (localVideoRef.current) {
           localVideoRef.current.srcObject = null
         }
@@ -1260,44 +1311,41 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.debug('[App] Camera stopped')
+
       } else {
+        // --- TURN ON LOGIC ---
         try {
-          // Start camera - connect to relay with dedicated publisher client
-          const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
+          const pClient = publisherClient || await connectToRelayForPublishing(window.appSettings.relayUrl)
 
           const stream = await getUserMediaStream(true, isMicOn);
           localStreamRef.current = stream;
 
-          // Set local video preview
           if (localVideoRef.current) {
             localVideoRef.current.srcObject = stream
           }
 
-          // Generate track name and start publishing
           const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
           videoTrackNameRef.current = trackPath
-          videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
+          
+          // 1. Explicitly Announce the track to the Relay
+          await startVideoPublishing(pClient, trackPath);
+
+          // 2. Start capturing and encoding frames
+          videoPublisherRef.current = await startVideoPublisher(pClient, stream, trackPath)
 
           setIsCameraOn(true)
           console.debug('[App] Camera started, publishing to:', trackPath)
         }
         catch (error) {
           console.error('[App] Failed to start camera:', error)
-
-          // Cleanup on failure
           if (localStreamRef.current) {
             localStreamRef.current.getVideoTracks().forEach(t => t.stop())
-            localStreamRef.current = null
           }
           setIsCameraOn(false)
         }
       }
-
-      // Send media state update after state change
-      // setTimeout(() => sendMediaStateUpdate(), 100)
-
     })
-  }, [currentRoomId, roomState?.userId, isCameraOn, isMicOn, sendMediaStateUpdate])
+  }, [currentRoomId, roomState?.userId, isCameraOn, isMicOn])
 
   const handleToggleMic = useCallback(async () => {
     if (!currentRoomId || !roomState?.userId) return

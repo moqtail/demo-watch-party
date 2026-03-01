@@ -55,6 +55,8 @@ let videoTrackAlias : bigint
 let audioTrackAlias : bigint
 let textTrackAlias : bigint
 
+let videoPublishRequestId: bigint | null = null;
+
 export async function initializePublisherSession(
   moqClient: MOQtailClient,
   roomId: string,
@@ -65,26 +67,18 @@ export async function initializePublisherSession(
   console.log('[WebcamPublisher] Initializing persistent tracks...');
 
   // --- Setup Video Track ---
-  let vCtrl: ReadableStreamDefaultController<MoqtObject>;
-  const videoStream = new ReadableStream<MoqtObject>({
-    start(c) { vCtrl = c; }
-  });
-
-  const videoTrackName = generateTrackName(roomId, userId, 'video');
-  const fullVideoName = createFullTrackName(videoTrackName);
-
-  await moqClient.publishNamespace(fullVideoName.namespace);
-
   videoTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 1000)
 
-  moqClient.addOrUpdateTrack({
-    fullTrackName: fullVideoName,
-    forwardingPreference: ObjectForwardingPreference.Subgroup,
-    trackSource: { live: new LiveTrackSource(videoStream) },
-    publisherPriority: 128,
-    trackAlias: videoTrackAlias,
+const videoTrackName = generateTrackName(roomId, userId, 'video');
+  const fullVideoName = createFullTrackName(videoTrackName);
+  await moqClient.publishNamespace(fullVideoName.namespace);
+
+  // Note: We no longer publish the Video Track here! 
+  // We just initialize a dummy controller so currentSession is fully populated.
+  let dummyVCtrl: ReadableStreamDefaultController<MoqtObject>;
+  const dummyVideoStream = new ReadableStream<MoqtObject>({
+    start(c) { dummyVCtrl = c; }
   });
-  moqClient.publish(fullVideoName, true, videoTrackAlias)
 
   // --- Setup Audio Track ---
 
@@ -128,7 +122,7 @@ export async function initializePublisherSession(
   moqClient.publish(fullChatName, true, textTrackAlias)
 
   currentSession = {
-    videoController: vCtrl!,
+    videoController: dummyVCtrl!,
     videoGroupId: 0,
     videoObjectId: 0n,
     audioController: aCtrl!,
@@ -558,5 +552,57 @@ export function stopMediaStream(stream: MediaStream | null): void {
     stream.getTracks().forEach((track) => {
       track.stop();
     });
+  }
+}
+
+/**
+ * Dynamically announces the video track to the relay and initializes a fresh data stream.
+ */
+export async function startVideoPublishing(moqClient: MOQtailClient, trackPath: string) {
+  if (!currentSession) return;
+
+  // 1. Create a completely fresh stream and reset Group IDs so the Init Segment goes out as Group 0
+  let vCtrl: ReadableStreamDefaultController<MoqtObject>;
+  const videoStream = new ReadableStream<MoqtObject>({
+    start(c) { vCtrl = c; }
+  });
+  
+  currentSession.videoController = vCtrl!;
+  currentSession.videoGroupId = 0;
+  currentSession.videoObjectId = 0n;
+
+  // 2. Generate a fresh Alias to avoid Relay collisions on republish
+  const fullVideoName = createFullTrackName(trackPath);
+  videoTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 1000);
+
+  moqClient.addOrUpdateTrack({
+    fullTrackName: fullVideoName,
+    forwardingPreference: ObjectForwardingPreference.Subgroup,
+    trackSource: { live: new LiveTrackSource(videoStream) },
+    publisherPriority: 128,
+    trackAlias: videoTrackAlias,
+  });
+
+  // 3. Send the Publish Control Message
+  const res = await moqClient.publish(fullVideoName, true, videoTrackAlias);
+  
+  if (res && 'requestId' in res) {
+    videoPublishRequestId = res.requestId;
+    console.log(`[WebcamPublisher] Video published. Request ID: ${videoPublishRequestId}`);
+  }
+}
+
+/**
+ * Tears down the video track by sending PublishDone.
+ */
+export async function stopVideoPublishing(moqClient: MOQtailClient) {
+  if (videoPublishRequestId !== null) {
+    console.log(`[WebcamPublisher] Sending PublishDone for Request ID: ${videoPublishRequestId}`);
+    try {
+      await moqClient.publishDone(videoPublishRequestId);
+    } catch (e) {
+      console.warn('[WebcamPublisher] Failed to send PublishDone', e);
+    }
+    videoPublishRequestId = null;
   }
 }

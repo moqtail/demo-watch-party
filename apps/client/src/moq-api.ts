@@ -48,6 +48,8 @@ const activeSubscriptionIds = new Set<bigint>();
 let globalDatagramReader: ReadableStreamDefaultReader<MoqtObject> | null = null;
 let globalDatagramReaderRunning = false;
 
+const inboundTrackMap = new Map();
+
 // Handler registry: trackName -> handler function
 type DatagramHandler = (moqtObject: MoqtObject) => void;
 const datagramHandlers = new Map<string, DatagramHandler>();
@@ -372,7 +374,8 @@ export const unsubscribeAll = async (): Promise<void> => {
 
 export const watchRoomNamespace = async (
   roomId: string,
-  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string, stream?: ReadableStream<MoqtObject>) => void
+  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string, stream?: ReadableStream<MoqtObject>) => void,
+  onTrackEnded: (userId: string, trackType: 'video' | 'audio' | 'text') => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
   const namespaceStr = `watchparty/${roomId}`;
@@ -389,6 +392,8 @@ export const watchRoomNamespace = async (
     // 2. Combine the namespace path and the decoded track name
     const namespacePath = msg.fullTrackName.namespace.toUtf8Path();
     const trackNameStr = `${namespacePath}/${decodedName}`;
+
+    inboundTrackMap.set(msg.requestId, trackNameStr);
 
     // 3. Remove leading slash if it exists so parts[0] is 'watchparty'
     const cleanPath = trackNameStr.startsWith('/') ? trackNameStr.slice(1) : trackNameStr;
@@ -407,7 +412,14 @@ export const watchRoomNamespace = async (
         console.log(`[moq-api] Accepting pushed ${trackType} track: ${cleanPath}`);
 
         // 1. Open local data valve (Crucial for Audio so the client maps the datagram Track Alias!)
-        const incomingStream = client.acceptPushedTrack(msg);
+        try {
+      // 🛡️ THE SHIELD: If this fails (due to bounce-back or manual subscribe collisions), 
+      // we catch it so it doesn't kill the background control loop!
+      client.acceptPushedTrack(msg);
+    } catch (e) {
+      console.warn(`[moq-api] Ignored pushed track ${trackNameStr} (duplicate or bounce-back).`);
+      return; // CRITICAL: Stop processing this track so we don't crash the UI!
+    }
 
         // 2. Send PublishOk back to authorize the flow
         const publishOk = new PublishOk(
@@ -426,6 +438,43 @@ export const watchRoomNamespace = async (
       console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
     }
 
+  };
+
+  client.onPeerPublishDone = async (msg) => {
+    console.log(`[moq-api] 📥 Inbound PublishDone triggered for ID: ${msg.requestId}`);
+    try {
+      // 1. Look up the track name associated with this requestId
+      const trackNameStr = inboundTrackMap.get(msg.requestId);
+      
+      if (!trackNameStr) {
+          console.warn(`[moq-api] PublishDone for unknown ID ${msg.requestId}`);
+          return;
+      }
+      
+      const cleanPath = trackNameStr.startsWith('/') ? trackNameStr.slice(1) : trackNameStr;
+      const parts = cleanPath.split('/');
+      
+      // 2. Parse the User ID and Track Type
+      if (parts.length >= 4 && parts[0] === 'watchparty' && parts[1] === roomId) {
+        const userId = parts[2];
+        const trackType = parts[3] as 'video' | 'audio' | 'text';
+        
+        console.log(`[moq-api] 🛑 PEER STOPPED TRACK: ${cleanPath}`);
+        
+        // 3. Notify the UI
+        onTrackEnded(userId, trackType);
+        
+        // 4. Clean up receiver-side state
+        client.requestIdMap.removeMappingByRequestId(msg.requestId);
+        const alias = client.subscriptionAliasMap.get(msg.requestId);
+        if (alias !== undefined) {
+            client.subscriptions.delete(alias);
+            client.subscriptionAliasMap.delete(msg.requestId);
+        }
+      }
+    } catch (e) {
+      console.warn(`[moq-api] Unmapped PublishDone received for ID ${msg.requestId}`, e);
+    }
   };
 
   const prefix = Tuple.fromUtf8Path(namespaceStr);
