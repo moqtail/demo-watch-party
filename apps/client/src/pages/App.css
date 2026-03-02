@@ -769,6 +769,23 @@ h3 {
   background-color: rgba(37, 99, 235, 1);
 }
 
+/* Metrics button style */
+.camera-control-btn.metrics-btn {
+  background-color: rgba(75, 85, 99, 0.9);
+}
+
+.camera-control-btn.metrics-btn:hover {
+  background-color: rgba(59, 130, 246, 1);
+}
+
+.camera-control-btn.metrics-btn.active {
+  background-color: rgba(59, 130, 246, 0.9);
+}
+
+.camera-control-btn.metrics-btn.active:hover {
+  background-color: rgba(37, 99, 235, 1);
+}
+
 .camera-control-btn:hover {
   background-color: rgb(21, 128, 61); /* Darker green on hover */
 }

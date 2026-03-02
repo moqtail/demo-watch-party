@@ -557,7 +557,8 @@ function isConfigChanged(oldConfig: Uint8Array | null, newConfig: Uint8Array): b
 
 export const subscribeToPeer = async (
   trackNameStr: string,
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  onTelemetry?: (data: TelemetryData) => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
   let stop = false;
@@ -567,7 +568,10 @@ export const subscribeToPeer = async (
   const parts = trackNameStr.split('/');
   const trackName = parts.pop() || '';
   const namespaceStr = parts.join('/');
-
+  
+  // Telemetry tracking
+  let lastTelemetryTime = performance.now();
+  let bytesSinceLastTelemetry = 0;
   console.log('[moq-api] subscribeToPeer | Subscribing to peer track:', trackNameStr, trackName, namespaceStr);
 
   const namespace = Tuple.fromUtf8Path(namespaceStr);
@@ -696,6 +700,23 @@ export const subscribeToPeer = async (
 
               try {
                 decoder.decode(chunk);
+                
+                // Emit telemetry
+                bytesSinceLastTelemetry += moqtObject.payload.length;
+                const now = performance.now();
+                if (now - lastTelemetryTime >= 1000 && onTelemetry) {
+                  // timestampHeader.timestamp is Unix epoch ms, so use Date.now() for latency
+                  const latency = timestampHeader?.timestamp 
+                    ? Date.now() - Number(timestampHeader.timestamp) 
+                    : 0;
+                  onTelemetry({
+                    type: 'video',
+                    latency: latency,
+                    throughput: bytesSinceLastTelemetry * 8 / 1000, // Kbps
+                  });
+                  bytesSinceLastTelemetry = 0;
+                  lastTelemetryTime = now;
+                }
               } catch (e) {
                 console.warn('[moq-api] subscribeToPeer | Decode error (skipping frame):', e);
               }
@@ -743,8 +764,82 @@ export const subscribeToPeer = async (
   }
 };
 
+export const subscribeToChat = async (
+  trackNameStr: string,
+  onMessage: (text: string) => void
+): Promise<() => void> => {
+  const client = await getMOQClient();
+  let stop = false;
+  let subscriptionRequestId: bigint | undefined;
+  const parts = trackNameStr.split('/');
+  const trackName = parts.pop() || '';
+  const namespaceStr = parts.join('/');
+
+  const namespace = Tuple.fromUtf8Path(namespaceStr);
+  const fullTrackName = FullTrackName.tryNew(namespace, trackName);
+
+  console.log('[moq-api] Subscribing to Chat:', trackNameStr, trackName, namespaceStr);
+
+  try {
+    const res = await client.subscribe({
+      fullTrackName,
+      priority: 16,
+      groupOrder: GroupOrder.Original,
+      filterType: FilterType.LatestObject, // Get latest messages
+      forward: true,
+    });
+
+    if (res instanceof SubscribeError) {
+      throw new Error(`Chat Subscribe refused: ${res.errorCode} - ${res.errorReason.phrase}`);
+    }
+
+    subscriptionRequestId = res.requestId;
+    activeSubscriptionIds.add(subscriptionRequestId);
+    const reader = res.stream.getReader();
+    const decoder = new TextDecoder();
+
+    (async () => {
+      try {
+        while (!stop) {
+          const { done, value: moqtObject } = await reader.read();
+          if (done) break;
+
+          if (moqtObject && moqtObject.payload) {
+            const text = decoder.decode(moqtObject.payload);
+            onMessage(text);
+          }
+        }
+      } catch (err) {
+        console.error('[moq-api] Chat stream error:', err);
+      } finally {
+        reader.releaseLock();
+      }
+    })();
+
+    return () => {
+      console.log('[moq-api] Cleaning up chat subscription for:', trackNameStr);
+      stop = true;
+      if (subscriptionRequestId !== undefined) {
+        client.unsubscribe(subscriptionRequestId).catch(() => { });
+        activeSubscriptionIds.delete(subscriptionRequestId);
+      }
+    };
+
+  } catch (e) {
+    console.error('[moq-api] Chat subscribe failed:', e);
+    throw e;
+  }
+};
+
+export interface TelemetryData {
+  type: 'video' | 'audio';
+  latency: number;
+  throughput: number;
+}
+
 export const subscribeToAudioDatagrams = async (
-  trackNameStr: string
+  trackNameStr: string,
+  onTelemetry?: (data: TelemetryData) => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
   let subscriptionRequestId: bigint | undefined;
@@ -788,6 +883,12 @@ export const subscribeToAudioDatagrams = async (
     if (event.data.type === 'audio') {
       // samples is already Float32Array (transferred from worker)
       pcmPlayerNode.port.postMessage(event.data.samples);
+    } else if (event.data.type === 'audio-telemetry' && onTelemetry) {
+      onTelemetry({
+        type: 'audio',
+        latency: event.data.latency,
+        throughput: event.data.throughput,
+      });
     }
   };
 
@@ -873,7 +974,8 @@ export const subscribeToAudioDatagrams = async (
 };
 
 export const acceptAudioPublishDatagrams = async (
-  trackNameStr: string
+  trackNameStr: string,
+  onTelemetry?: (data: TelemetryData) => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
 
@@ -920,6 +1022,23 @@ export const acceptAudioPublishDatagrams = async (
     }
 
     const payloadCopy = new Uint8Array(moqtObject.payload!);
+
+    if (onTelemetry) {
+      const headers = ExtensionHeaders.fromKeyValuePairs(moqtObject.extensionHeaders ?? []);
+      const timestampHeader = headers.find((ts) => ExtensionHeader.isCaptureTimestamp(ts));
+      
+      if (timestampHeader && timestampHeader.timestamp != null) {
+        const captureTime = Number(timestampHeader.timestamp);
+        const latency = Math.max(0, Date.now() - captureTime);
+        
+        onTelemetry({
+          type: 'audio',
+          latency: latency,
+          throughput: payloadCopy.byteLength
+        });
+      }
+    }
+
     worker.postMessage({
       type: 'moq-audio',
       payload: { payload: payloadCopy },
@@ -976,7 +1095,8 @@ if (typeof window !== 'undefined') {
 export const decodeVideoStream = (
   stream: ReadableStream<MoqtObject>,
   canvas: HTMLCanvasElement,
-  trackNameStr: string
+  trackNameStr: string,
+  onTelemetry?: (data: TelemetryData) => void
 ): () => void => {
   let stop = false;
   const ctx = canvas.getContext('2d');
@@ -1024,6 +1144,17 @@ export const decodeVideoStream = (
           const configHeader = headers.find((h) => ExtensionHeader.isVideoConfig(h));
           const isKey = headers.some((h) => ExtensionHeader.isVideoFrameMarking(h) && h.value === 1n);
           const timestampHeader = headers.find((ts) => ExtensionHeader.isCaptureTimestamp(ts));
+
+          if (onTelemetry && timestampHeader && timestampHeader.timestamp != null) {
+            const captureTime = Number(timestampHeader.timestamp);
+            const latency = Math.max(0, Date.now() - captureTime);
+            
+            onTelemetry({
+              type: 'video',
+              latency: latency,
+              throughput: moqtObject.payload.byteLength // Send bytes per frame
+            });
+          }
 
           let chunkTimestamp = 0;
           if (timestampHeader && timestampHeader.timestamp != null) {

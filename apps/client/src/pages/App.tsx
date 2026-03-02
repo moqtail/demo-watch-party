@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react'
-import { Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, Info } from 'lucide-react'
+import { Mic, MicOff, Video, VideoOff, PhoneOff, MessageSquare, Maximize2, BarChart2 } from 'lucide-react'
 import type { RequestState, UserRole, SyncConfig, RoomStateMessage, RoomInfo, ServerConfig, ErrorMessage, AppSettings, Participant, MediaStateUpdateMessage } from '../types'
 import {
   disconnectMOQ,
@@ -31,12 +31,15 @@ import {
   decodeVideoStream,
   acceptAudioPublishDatagrams,
 } from '../moq-api'
+import type { TelemetryData } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
 import { useSyncPlayback } from '../hooks/useSyncPlayback'
 import { RoomControls } from '../components/RoomControls'
 import { SyncStatusIndicator } from '../components/SyncStatusIndicator'
 import Chat from '../components/Chat'
 import MSEBuffer from '../components/mseBuffer';
+import VideoMetricsOverlay from '../components/VideoMetricsOverlay'
+import type { VideoMetrics } from '../components/VideoMetricsOverlay'
 import {
   generateTrackName,
   startVideoPublisher,
@@ -205,6 +208,42 @@ function App() {
   // Track expanded/maximized participant video
   const [expandedParticipantId, setExpandedParticipantId] = useState<string | null>(null)
 
+  // ============ VIDEO METRICS STATE ============
+  const [participantMetrics, setParticipantMetrics] = useState<Record<string, VideoMetrics>>({})
+  const [metricsVisibleFor, setMetricsVisibleFor] = useState<Set<string>>(new Set())
+
+  // Toggle metrics visibility for a participant
+  const toggleMetricsVisibility = useCallback((participantId: string) => {
+    setMetricsVisibleFor(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(participantId)) {
+        newSet.delete(participantId)
+      } else {
+        newSet.add(participantId)
+      }
+      return newSet
+    })
+  }, [])
+
+  // Create audio telemetry callback for a participant - updates metrics overlay
+  const createAudioTelemetryCallback = useCallback((userId: string) => {
+    return (data: TelemetryData) => {
+      if (data.type === 'audio') {
+        setParticipantMetrics(prev => ({
+          ...prev,
+          [userId]: {
+            ...prev[userId],
+            videoLatency: prev[userId]?.videoLatency || 0,
+            videoBitrate: prev[userId]?.videoBitrate || 0,
+            audioLatency: data.latency,
+            audioBitrate: data.throughput,
+            lastUpdated: Date.now(),
+          }
+        }));
+      }
+    };
+  }, [])
+
   // Toggle local mute for a remote participant (actually unsubscribes/subscribes to audio)
   const toggleMuteParticipant = useCallback(async (participantId: string) => {
     const isMuted = mutedParticipants.has(participantId)
@@ -219,7 +258,8 @@ function App() {
 
       if (audioTrackName) {
         try {
-          const cleanup = await subscribeToAudioDatagrams(audioTrackName)
+          const onTelemetry = createAudioTelemetryCallback(participantId)
+          const cleanup = await subscribeToAudioDatagrams(audioTrackName, onTelemetry)
           audioSubscriptionCleanupsRef.current[participantId] = cleanup
           console.debug(`[App] Audio resubscription established for ${participantId}`)
         } catch (error) {
@@ -249,7 +289,7 @@ function App() {
         return newSet
       })
     }
-  }, [mutedParticipants, participants, currentRoomId])
+  }, [mutedParticipants, participants, currentRoomId, createAudioTelemetryCallback])
 
   // Toggle local video subscription for a remote participant (unsubscribes/subscribes to video)
   const toggleVideoSubscription = useCallback(async (participantId: string) => {
@@ -391,7 +431,7 @@ function App() {
           (userId, trackType, trackNameStr, stream) => {
             if (userId === roomState?.userId) return false; // Ignore our own tracks
 
-            if (trackType === 'video' ) {
+            if (trackType === 'video') {
 
               setParticipants(prev =>
                 prev.map(p =>
@@ -429,7 +469,24 @@ function App() {
                 waitForCanvas(userId)
                   .then((canvas) => {
                     console.log(`[App] Canvas mounted for ${userId}! Wiring up video.`);
-                    const cleanup = decodeVideoStream(stream, canvas, trackNameStr);
+
+                    const onTelemetry = (data: any) => {
+                      if (data.type === 'video') {
+                        setParticipantMetrics((prev: any) => ({
+                          ...prev,
+                          [userId]: {
+                            ...prev[userId],
+                            videoLatency: data.latency,
+                            videoBitrate: data.throughput,
+                            audioLatency: prev[userId]?.audioLatency || 0,
+                            audioBitrate: prev[userId]?.audioBitrate || 0,
+                            lastUpdated: Date.now(),
+                          }
+                        }));
+                      }
+                    };
+
+                    const cleanup = decodeVideoStream(stream, canvas, trackNameStr, onTelemetry);
                     subscriptionCleanupsRef.current[userId] = cleanup;
                   })
                   .catch((err) => console.error(err));
@@ -484,7 +541,9 @@ function App() {
 
               console.log(`[App] Triggering local MOQT Audio setup for ${userId}`);
 
-              acceptAudioPublishDatagrams(trackNameStr)
+              const onAudioTelemetry = createAudioTelemetryCallback(userId);
+
+              acceptAudioPublishDatagrams(trackNameStr, onAudioTelemetry)
                 .then(cleanup => {
                   audioSubscriptionCleanupsRef.current[userId] = cleanup;
                   console.debug(`[App] Local Audio datagrams hooked up for ${userId}`);
@@ -1276,7 +1335,7 @@ function App() {
     syncService.sendMessage(message)
   }, [syncService, roomState, isCameraOn, isMicOn])
 
-const handleToggleCamera = useCallback(async () => {
+  const handleToggleCamera = useCallback(async () => {
     if (!currentRoomId || !roomState?.userId) return
 
     await localActionQueue.current.add('local-camera', async () => {
@@ -1285,7 +1344,7 @@ const handleToggleCamera = useCallback(async () => {
       const isPublishing = !!videoPublisherRef.current
       if (isPublishing) {
         // --- TURN OFF LOGIC ---
-        
+
         // 1. Stop pushing frames
         if (videoPublisherRef.current) {
           await videoPublisherRef.current.stop()
@@ -1303,7 +1362,7 @@ const handleToggleCamera = useCallback(async () => {
             track.stop();
             localStreamRef.current?.removeTrack(track)
           })
-          
+
           // Only nullify the whole stream if the mic is also off
           if (localStreamRef.current.getAudioTracks().length === 0) {
             localStreamRef.current = null;
@@ -1332,7 +1391,7 @@ const handleToggleCamera = useCallback(async () => {
 
           const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
           videoTrackNameRef.current = trackPath
-          
+
           // 1. Explicitly Announce the track to the Relay
           await startVideoPublishing(pClient, trackPath);
 
@@ -1462,86 +1521,6 @@ const handleToggleCamera = useCallback(async () => {
           ),
         };
       });
-
-      // const isRemoteUser = update.userId !== roomState?.userId;
-      // // Handle Video Subscription Logic (only for remote users)
-      // if (!isRemoteUser) return;
-
-      // // Get the existing promise chain for this user (or start a new one)
-      // const previousOperation = subscriberOperationQueues.current[update.userId] || Promise.resolve();
-
-      // // Append this new update to the end of the line
-      // const nextOperation = previousOperation.then(async () => {
-
-      //   // --- VIDEO LOGIC (Serialized) ---
-      //   const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
-
-      //   if (update.isCameraOn && trackName) {
-      //     // CHECK: Only subscribe if we are NOT already subscribed
-      //     if (!subscriptionCleanupsRef.current[update.userId]) {
-      //       const canvas = remoteCanvasRefs.current[update.userId];
-      //       if (canvas) {
-      //         try {
-      //           // We AWAIT here. The next update cannot run until this finishes.
-      //           // This prevents the "Unsubscribe while Subscribing" crash.
-      //           // handleRemoteSubscription stores the cleanup internally
-      //           await handleRemoteSubscription(update.userId, trackName, canvas);
-      //         } catch (e) {
-      //           console.error(`[Queue] Video sub failed for ${update.userId}`, e);
-      //         }
-      //       }
-      //     } else {
-      //       console.debug(`[Queue] Already subscribed to video for ${update.userId}, skipping`);
-      //     }
-      //   }
-      //   else if (!update.isCameraOn) {
-      //     // Clean up VIDEO
-      //     const cleanup = subscriptionCleanupsRef.current[update.userId];
-      //     if (cleanup) {
-      //       console.debug(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
-      //       try {
-      //         await cleanup(); // Wait for network to finish unsubscribing
-      //       } catch (e) { console.warn(e); }
-
-      //       delete subscriptionCleanupsRef.current[update.userId];
-      //       subscriptionsRef.current.delete(update.userId);
-      //     }
-      //   }
-
-      //   // --- AUDIO LOGIC (Serialized) ---
-      //   const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
-
-      //   if (update.isMicOn && audioTrackName) {
-      //     // CHECK: Only subscribe if not already subscribed
-      //     if (!audioSubscriptionCleanupsRef.current[update.userId]) {
-      //       console.debug(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
-      //       try {
-      //         const cleanup = await subscribeToAudioDatagrams(audioTrackName);
-      //         audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
-      //       } catch (error) {
-      //         console.error(`[Queue] Audio sub failed for ${update.userId}:`, error);
-      //       }
-      //     }
-      //   }
-      //   else if (!update.isMicOn) {
-      //     // Clean up AUDIO
-      //     const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
-      //     if (audioCleanup) {
-      //       console.debug(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
-      //       try {
-      //         await audioCleanup();
-      //       } catch (e) { console.warn(e); }
-
-      //       delete audioSubscriptionCleanupsRef.current[update.userId];
-      //     }
-      //   }
-
-      // }).catch((err) => {
-      //   console.error(`[Queue] Critical error in media queue for ${update.userId}`, err);
-      // });
-
-      // // Update the Ref so the next event waits for this one
-      // subscriberOperationQueues.current[update.userId] = nextOperation;
     });
 
 
@@ -2147,14 +2126,18 @@ const handleToggleCamera = useCallback(async () => {
                     <div className="camera-name-bottom">
                       <span className="camera-name">{participant.name}</span>
                     </div>
-                    {/* Maximize button - top right - demo-timetravel style */}
+                    {/* Metrics Overlay - shows when enabled */}
+                    {metricsVisibleFor.has(participant.id) && participantMetrics[participant.id] && (
+                      <VideoMetricsOverlay metrics={participantMetrics[participant.id]} />
+                    )}
+                    {/* Control buttons - top right */}
                     <div className="camera-controls-top">
                       <button
-                        className="camera-control-btn info-btn"
-                        title={`Info about ${participant.name}`}
-                        onClick={() => {/* Info functionality to be added later */ }}
+                        className={`camera-control-btn metrics-btn ${metricsVisibleFor.has(participant.id) ? 'active' : ''}`}
+                        title={metricsVisibleFor.has(participant.id) ? `Hide ${participant.name}'s metrics` : `Show ${participant.name}'s metrics`}
+                        onClick={() => toggleMetricsVisibility(participant.id)}
                       >
-                        <Info size={14} />
+                        <BarChart2 size={14} />
                       </button>
                       <button
                         className="camera-control-btn maximize-btn"
