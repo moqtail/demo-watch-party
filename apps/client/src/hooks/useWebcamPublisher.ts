@@ -24,7 +24,7 @@ import {
   LiveTrackSource,
   PublishNamespaceError,
   ExtensionHeaders,
-} from 'moqtail-ts';
+} from 'moqtail';
 
 // Vite-compatible worklet URL import
 import PCMPlayerProcessorURL from '../workers/pcmPlayerProcessor?url';
@@ -90,6 +90,8 @@ const videoTrackName = generateTrackName(roomId, userId, 'video');
 
   const audioTrackName = generateTrackName(roomId, userId, 'audio');
   const fullAudioName = createFullTrackName(audioTrackName);
+
+  audioTrackAliasCache.set(audioTrackName, audioTrackAlias);
 
   moqClient.addOrUpdateTrack({
     fullTrackName: fullAudioName,
