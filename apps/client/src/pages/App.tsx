@@ -389,10 +389,10 @@ function App() {
         cleanupNamespaceWatcher = await watchRoomNamespace(
           roomState.roomId,
           (userId, trackType, trackNameStr, stream) => {
-            if (userId === roomState?.userId) return; // Ignore our own tracks
+            if (userId === roomState?.userId) return false; // Ignore our own tracks
 
-            if (trackType === 'video' && !subscriptionCleanupsRef.current[userId]) {
-              const canvas = remoteCanvasRefs.current[userId];
+            if (trackType === 'video' ) {
+
               setParticipants(prev =>
                 prev.map(p =>
                   p.id === userId
@@ -418,6 +418,11 @@ function App() {
                   ),
                 };
               });
+              if (subscriptionCleanupsRef.current[userId]) {
+                console.log(`Already subscribed. Refusing redundant Push.`);
+                return false;
+              }
+              const canvas = remoteCanvasRefs.current[userId];
 
               if (stream) {
                 // 2. Cleanly "block" until React renders the canvas!
@@ -488,6 +493,7 @@ function App() {
                   console.error(`[App] Failed to hook up audio for ${userId}:`, err);
                 });
             }
+            return true;
           },
 
           (userId, trackType) => {

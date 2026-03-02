@@ -35,6 +35,9 @@ import {
   ExtensionHeaders,
   ExtensionHeader,
   PublishOk,
+  PublishError,
+  ReasonPhrase,
+  PublishErrorCode,
 } from 'moqtail-ts';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
@@ -374,7 +377,7 @@ export const unsubscribeAll = async (): Promise<void> => {
 
 export const watchRoomNamespace = async (
   roomId: string,
-  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string, stream?: ReadableStream<MoqtObject>) => void,
+  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string, stream?: ReadableStream<MoqtObject>) => boolean,
   onTrackEnded: (userId: string, trackType: 'video' | 'audio' | 'text') => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
@@ -404,34 +407,36 @@ export const watchRoomNamespace = async (
       const userId = parts[2];
       const trackType = parts[3] as 'video' | 'audio' | 'text';
 
-      console.log(`[moq-api] 🚨 DISCOVERED PEER TRACK VIA IN-BAND PUBLISH: ${cleanPath}`);
-      onTrackDiscovered(userId, trackType, cleanPath, stream);
+      console.log(`[moq-api] Discovered track via Publish: ${cleanPath}`);
+      const shouldAccept = onTrackDiscovered(userId, trackType, cleanPath, stream);
+      
+      if (!shouldAccept) {
+        console.log(`[moq-api] Rejecting pushed track (Local/Ignored): ${cleanPath}`);
+        
+        const publishError = new PublishError(msg.requestId, 4, new ReasonPhrase("Uninterested") );
+        await client.controlStream.send(publishError);
+        
+        let localId: bigint | undefined;
+        for (const [key, value] of client.subscriptionAliasMap.entries()) {
+            if (value === msg.trackAlias) localId = key;
+        }
+        if (localId !== undefined) {
+             client.requestIdMap.removeMappingByRequestId(localId);
+             client.subscriptionAliasMap.delete(localId);
+        }
+        client.aliasFullTrackNameMap.delete(msg.trackAlias);
+        client.subscriptions.delete(msg.trackAlias);
+        
+        return; 
+      }
 
-      // UNIFIED BLOCK: Authorize Video, Text AND Audio!
+      inboundTrackMap.set(msg.requestId, cleanPath);
+      
       if (trackType === 'video' || trackType === 'text' || trackType === 'audio') {
         console.log(`[moq-api] Accepting pushed ${trackType} track: ${cleanPath}`);
-
-        // 1. Open local data valve (Crucial for Audio so the client maps the datagram Track Alias!)
-        try {
-      // 🛡️ THE SHIELD: If this fails (due to bounce-back or manual subscribe collisions), 
-      // we catch it so it doesn't kill the background control loop!
-      client.acceptPushedTrack(msg);
-    } catch (e) {
-      console.warn(`[moq-api] Ignored pushed track ${trackNameStr} (duplicate or bounce-back).`);
-      return; // CRITICAL: Stop processing this track so we don't crash the UI!
-    }
-
-        // 2. Send PublishOk back to authorize the flow
-        const publishOk = new PublishOk(
-          msg.requestId,
-          1,
-          255,
-          GroupOrder.Ascending,
-          FilterType.LatestObject,
-          undefined,
-          undefined,
-          []
-        );
+        
+        // 3. NOW we send PublishOk, because the App explicitly consented!
+        const publishOk = new PublishOk(msg.requestId, 1, 255, GroupOrder.Ascending, FilterType.LatestObject, undefined, undefined, []);
         await client.controlStream.send(publishOk);
       }
     } else {
@@ -440,36 +445,32 @@ export const watchRoomNamespace = async (
 
   };
 
-  client.onPeerPublishDone = async (msg) => {
-    console.log(`[moq-api] 📥 Inbound PublishDone triggered for ID: ${msg.requestId}`);
+client.onPeerPublishDone = async (msg) => {
     try {
-      // 1. Look up the track name associated with this requestId
       const trackNameStr = inboundTrackMap.get(msg.requestId);
+      if (!trackNameStr) return;
       
-      if (!trackNameStr) {
-          console.warn(`[moq-api] PublishDone for unknown ID ${msg.requestId}`);
-          return;
-      }
+      inboundTrackMap.delete(msg.requestId);
       
       const cleanPath = trackNameStr.startsWith('/') ? trackNameStr.slice(1) : trackNameStr;
       const parts = cleanPath.split('/');
       
-      // 2. Parse the User ID and Track Type
       if (parts.length >= 4 && parts[0] === 'watchparty' && parts[1] === roomId) {
         const userId = parts[2];
         const trackType = parts[3] as 'video' | 'audio' | 'text';
         
-        console.log(`[moq-api] 🛑 PEER STOPPED TRACK: ${cleanPath}`);
-        
-        // 3. Notify the UI
+        console.log(`[moq-api] Received PUBLISH_DONE for: ${cleanPath}`);
         onTrackEnded(userId, trackType);
         
-        // 4. Clean up receiver-side state
-        client.requestIdMap.removeMappingByRequestId(msg.requestId);
-        const alias = client.subscriptionAliasMap.get(msg.requestId);
-        if (alias !== undefined) {
-            client.subscriptions.delete(alias);
-            client.subscriptionAliasMap.delete(msg.requestId);
+        try {
+            client.requestIdMap.removeMappingByRequestId(msg.requestId);
+            const alias = client.subscriptionAliasMap.get(msg.requestId);
+            if (alias !== undefined) {
+                client.subscriptions.delete(alias);
+                client.subscriptionAliasMap.delete(msg.requestId);
+            }
+        } catch (libErr) {
+            console.debug("[moq-api] Ignored library map cleanup error:", libErr);
         }
       }
     } catch (e) {
@@ -485,7 +486,7 @@ export const watchRoomNamespace = async (
       client.subscribeNamespace(prefix),
       new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout waiting for SubscribeNamespaceOk")), 5000))
     ]);
-    console.log(`[moq-api] ✅ Successfully subscribed to namespace: ${namespaceStr}`);
+    console.log(`[moq-api] Successfully subscribed to namespace: ${namespaceStr}`);
   } catch (error) {
     // We log the error but don't throw, as the relay might be sending PUBLISH even without an OK
     console.error(`[moq-api] ❌ Namespace subscription status:`, error);
@@ -712,30 +713,29 @@ export const subscribeToPeer = async (
 
     // Return a cleanup function
     return () => {
-      stop = true; // Stop the loop
-
-      console.log('[moq-api] subscribeToPeer | Cleaning up peer subscription for:', trackNameStr);
-
-      // Graceful decoder shutdown: flush pending frames before closing
-      if (decoder.state === 'configured') {
-        decoder.flush().then(() => {
-          if (decoder.state !== 'closed') decoder.close();
-        }).catch(() => {
-          if (decoder.state !== 'closed') decoder.close();
-        });
-      } else if (decoder.state !== 'closed') {
-        decoder.close();
-      }
-
-      if (subscriptionRequestId !== undefined) {
-        console.log(`[moq-api] subscribeToPeer | Unsubscribing from ID ${subscriptionRequestId}`);
-        // Explicitly tell the server we are done
-        activeSubscriptionIds.delete(subscriptionRequestId);
-        client.unsubscribe(subscriptionRequestId).catch(e =>
-          console.warn('[moq-api] subscribeToPeer | Unsubscribe failed:', e)
-        );
-      }
-    };
+    stop = true;
+    if (decoder.state === 'configured') {
+      decoder.flush().then(() => {
+        if (decoder.state !== 'closed') decoder.close();
+      }).catch(() => {
+        if (decoder.state !== 'closed') decoder.close();
+      });
+    } else if (decoder.state !== 'closed') {
+      decoder.close();
+    }
+    
+    console.log(`[moq-api] subscribeToPeer | Cleaning up peer subscription for: ${fullTrackName.name}`);
+    console.log(`[moq-api] subscribeToPeer | Unsubscribing from ID ${res.requestId}`);
+    
+    // 1. Trigger the async unsubscribe (it yields immediately to the network)
+    client.unsubscribe(res.requestId).catch(e => console.error(e));
+    
+    try {
+      client.requestIdMap.removeMappingByRequestId(res.requestId);
+    } catch (e) {
+      console.debug("[moq-api] Ignored map cleanup error");
+    }
+  };
 
   } catch (e) {
     console.error('[moq-api] subscribeToPeer | Subscribe failed:', e);
