@@ -34,7 +34,7 @@ import {
   MoqtObject,
   ExtensionHeaders,
   ExtensionHeader,
-} from 'moqtail-ts';
+} from 'moqtail';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
 const SUPPORTED_VERSIONS = [0xFF00000E]; //constants -> draft 14

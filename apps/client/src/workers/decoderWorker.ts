@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { ExtensionHeader, ExtensionHeaders } from 'moqtail-ts'
+import { ExtensionHeader, ExtensionHeaders } from 'moqtail'
 
 let ctx: OffscreenCanvasRenderingContext2D | null = null
 let videoDecoder: VideoDecoder | null = null
