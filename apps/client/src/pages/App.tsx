@@ -57,7 +57,7 @@ import './App.css'
 import {
   Tuple,
   FullTrackName
-} from 'moqtail-ts/model'
+} from 'moqtail/model'
 
 import { KeyedPromiseQueue } from '../util/promiseQueue'
 
