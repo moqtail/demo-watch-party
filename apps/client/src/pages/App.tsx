@@ -24,10 +24,12 @@ import {
   requestFragmentRangeBodyWithMOQ,
   fetchRangeStreamingWithMOQ,
   subscribeToPeer,
-  subscribeToChat,
   subscribeToAudioDatagrams,
   unsubscribeAll,
   getLiveTrackInitData,
+  watchRoomNamespace,
+  decodeVideoStream,
+  acceptAudioPublishDatagrams,
 } from '../moq-api'
 import type { TelemetryData } from '../moq-api'
 import { SyncPlayService } from '../services/SyncPlayService'
@@ -48,6 +50,9 @@ import {
   disconnectPublisher,
   initializePublisherSession,
   sendChatMessage,
+  getPublisherClient,
+  startVideoPublishing,
+  stopVideoPublishing,
 } from '../hooks/useWebcamPublisher'
 import '../MP4Requester.css'
 import './App.css'
@@ -112,6 +117,7 @@ function App() {
   const publisherSessionInitialized = useRef(false);
 
   const subscriberOperationQueues = useRef<Record<string, Promise<void>>>({});
+  const roomStateRef = useRef<RoomStateMessage | null>(null);
 
   const toggleQueue = useRef(new KeyedPromiseQueue());
   const localActionQueue = useRef(new KeyedPromiseQueue());
@@ -140,6 +146,11 @@ function App() {
   const [isConnected, setIsConnected] = useState(false)
   const [isWsConnected, setIsWsConnected] = useState(false) // Track WebSocket connection status
   const initialPlaybackStateRef = useRef<{ timestamp: number; isPlaying: boolean } | null>(null)
+
+
+  useEffect(() => {
+    roomStateRef.current = roomState;
+  }, [roomState]);
 
   // Playback info display
   const [currentTime, setCurrentTime] = useState(0)
@@ -370,70 +381,229 @@ function App() {
     })
   }, [videoUnsubscribedParticipants, participants, currentRoomId])
 
-  // ============ UTILITY FUNCTIONS ============
-
-  const waitForCanvas = async (userId: string, timeoutMs = 3000): Promise<HTMLCanvasElement> => {
-    const start = Date.now();
-
+  const waitForCanvas = async (userId: string, timeoutMs = 5000): Promise<HTMLCanvasElement> => {
+    const startTime = Date.now();
     return new Promise((resolve, reject) => {
-      const check = () => {
+      const checkElement = () => {
         const canvas = remoteCanvasRefs.current[userId];
         if (canvas) {
           resolve(canvas);
-          return;
+        } else if (Date.now() - startTime > timeoutMs) {
+          reject(new Error(`[App] Timeout waiting for canvas for user ${userId}`));
+        } else {
+          // Syncs perfectly with React's render cycle
+          requestAnimationFrame(checkElement);
         }
-
-        if (Date.now() - start > timeoutMs) {
-          reject(new Error(`Timed out waiting for canvas for user ${userId}`));
-          return;
-        }
-
-        requestAnimationFrame(check); // Check again on next frame
       };
-
-      check();
+      checkElement();
     });
   };
 
-  const handleRemoteSubscription = useCallback(async (userId: string, trackName: string, canvas: HTMLCanvasElement) => {
-
-    if (subscriptionsRef.current.has(userId)) {
-      console.debug(`[App] Already subscribed to ${userId}, skipping`);
-      return;
-    }
-
-    try {
-      console.debug(`[App] Starting subscription for user ${userId} on track ${trackName}`);
-      subscriptionsRef.current.add(userId);
-
-      // Create telemetry callback for this participant - updates metrics overlay
-      const onTelemetry = (data: TelemetryData) => {
-        if (data.type === 'video') {
-          setParticipantMetrics(prev => ({
-            ...prev,
-            [userId]: {
-              ...prev[userId],
-              videoLatency: data.latency,
-              videoBitrate: data.throughput,
-              audioLatency: prev[userId]?.audioLatency || 0,
-              audioBitrate: prev[userId]?.audioBitrate || 0,
-              lastUpdated: Date.now(),
-            }
-          }));
+  // 2. Helper to block until the User is populated in room state (fixes the chat UUID issue)
+  const waitForParticipant = async (userId: string, timeoutMs = 5000): Promise<any> => {
+    const startTime = Date.now();
+    return new Promise((resolve) => {
+      const checkUser = () => {
+        const user = roomStateRef.current?.users.find(u => u.id === userId);
+        if (user) {
+          resolve(user);
+        } else if (Date.now() - startTime > timeoutMs) {
+          resolve({ id: userId, name: userId }); // Fallback to UUID if it truly times out
+        } else {
+          requestAnimationFrame(checkUser);
         }
       };
+      checkUser();
+    });
+  };
 
-      // Call the API function with telemetry callback
-      const cleanup = await subscribeToPeer(trackName, canvas, onTelemetry);
-      // Store cleanup
-      subscriptionCleanupsRef.current[userId] = cleanup;
-      console.debug(`[App] Subscription successful for ${userId}`);
+  // Namespace subscription and participant publish handler
+  useEffect(() => {
+    console.log(`[App] MOQT Watcher Hook triggered. RoomID: ${roomState?.roomId}, UserID: ${roomState?.userId}`);
+    if (!roomState?.roomId) return;
 
-    } catch (err) {
-      console.error(`[App] Failed to subscribe to ${userId}:`, err);
-      subscriptionsRef.current.delete(userId);
-    }
-  }, []);
+    let cleanupNamespaceWatcher: (() => void) | undefined;
+
+    const initNamespaceWatcher = async () => {
+      try {
+        cleanupNamespaceWatcher = await watchRoomNamespace(
+          roomState.roomId,
+          (userId, trackType, trackNameStr, stream) => {
+            if (userId === roomState?.userId) return false; // Ignore our own tracks
+
+            if (trackType === 'video') {
+
+              setParticipants(prev =>
+                prev.map(p =>
+                  p.id === userId
+                    ? {
+                      ...p,
+                      isCameraOn: true,
+                      isMicOn: p.isMicOn,
+                      videoTrackName: trackNameStr,
+                      audioTrackName: p.audioTrackName,
+                    }
+                    : p
+                )
+              );
+
+              setRoomState(prev => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  users: prev.users.map(u =>
+                    u.id === userId
+                      ? { ...u, isCameraOn: true, isMicOn: u.isMicOn }
+                      : u
+                  ),
+                };
+              });
+              if (subscriptionCleanupsRef.current[userId]) {
+                console.log(`Already subscribed. Refusing redundant Push.`);
+                return false;
+              }
+              const canvas = remoteCanvasRefs.current[userId];
+
+              if (stream) {
+                // 2. Cleanly "block" until React renders the canvas!
+                waitForCanvas(userId)
+                  .then((canvas) => {
+                    console.log(`[App] Canvas mounted for ${userId}! Wiring up video.`);
+
+                    const onTelemetry = (data: any) => {
+                      if (data.type === 'video') {
+                        setParticipantMetrics((prev: any) => ({
+                          ...prev,
+                          [userId]: {
+                            ...prev[userId],
+                            videoLatency: data.latency,
+                            videoBitrate: data.throughput,
+                            audioLatency: prev[userId]?.audioLatency || 0,
+                            audioBitrate: prev[userId]?.audioBitrate || 0,
+                            lastUpdated: Date.now(),
+                          }
+                        }));
+                      }
+                    };
+
+                    const cleanup = decodeVideoStream(stream, canvas, trackNameStr, onTelemetry);
+                    subscriptionCleanupsRef.current[userId] = cleanup;
+                  })
+                  .catch((err) => console.error(err));
+              }
+            }
+
+            else if (trackType === 'text' && !chatSubscriptionsRef.current.has(userId)) {
+              if (stream) {
+                // Mark this user as subscribed to chat so we don't open multiple readers
+                chatSubscriptionsRef.current.add(userId);
+
+                // Get the user's name for the chat UI
+                const user = roomState?.users.find(u => u.id === userId) || { name: userId };
+
+                const reader = stream.getReader();
+                let stop = false;
+
+                // Start the background reading loop (just like the video decoder does)
+                (async () => {
+                  try {
+                    while (!stop) {
+                      const { done, value: moqtObject } = await reader.read();
+                      if (done) break;
+
+                      // If we got a valid object with a payload, decode it and fire your callback
+                      if (moqtObject && moqtObject.payload) {
+                        const text = new TextDecoder().decode(moqtObject.payload);
+
+                        const senderUser = await waitForParticipant(userId);
+                        setChatHistory(prev => [...prev, {
+                          sender: senderUser.name,
+                          text: text,
+                          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        }]);
+                      }
+                    }
+                  } catch (err) {
+                    console.error(`[App] Error reading chat stream for ${userId}:`, err);
+                  } finally {
+                    reader.releaseLock();
+                    chatSubscriptionsRef.current.delete(userId);
+                  }
+                })();
+              }
+            }
+
+            if (trackType === 'audio') {
+              if (audioSubscriptionCleanupsRef.current[userId]) {
+                audioSubscriptionCleanupsRef.current[userId]();
+                delete audioSubscriptionCleanupsRef.current[userId];
+              }
+
+              console.log(`[App] Triggering local MOQT Audio setup for ${userId}`);
+
+              const onAudioTelemetry = createAudioTelemetryCallback(userId);
+
+              acceptAudioPublishDatagrams(trackNameStr, onAudioTelemetry)
+                .then(cleanup => {
+                  audioSubscriptionCleanupsRef.current[userId] = cleanup;
+                  console.debug(`[App] Local Audio datagrams hooked up for ${userId}`);
+                })
+                .catch(err => {
+                  console.error(`[App] Failed to hook up audio for ${userId}:`, err);
+                });
+            }
+            return true;
+          },
+
+          (userId, trackType) => {
+            if (trackType === 'video') {
+              // 1. Run the cleanup function to destroy the VideoDecoder
+              if (subscriptionCleanupsRef.current[userId]) {
+                subscriptionCleanupsRef.current[userId]();
+                delete subscriptionCleanupsRef.current[userId];
+              }
+
+              // 2. Clear the frozen frame on the canvas (paint it gray/black)
+              const canvas = remoteCanvasRefs.current[userId];
+              if (canvas) {
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                  ctx.fillStyle = '#1f2937'; // Tailwind gray-800
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                }
+              }
+
+              // 3. Update React state to hide the camera icon
+              setParticipants(prev =>
+                prev.map(p => p.id === userId ? { ...p, isCameraOn: false } : p)
+              );
+              setRoomState(prev => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  users: prev.users.map(u => u.id === userId ? { ...u, isCameraOn: false } : u),
+                };
+              });
+            } else if (trackType === 'audio') {
+              if (audioSubscriptionCleanupsRef.current[userId]) {
+                audioSubscriptionCleanupsRef.current[userId]();
+                delete audioSubscriptionCleanupsRef.current[userId];
+              }
+            }
+          }
+
+        );
+      } catch (error) {
+        console.error("[App] Failed to initialize namespace watcher:", error);
+      }
+    };
+
+    initNamespaceWatcher();
+
+    return () => {
+      if (cleanupNamespaceWatcher) cleanupNamespaceWatcher();
+    };
+  }, [roomState?.roomId, roomState?.userId]);
 
   useEffect(() => {
     // Only run if we are in a room, have a user ID, and haven't initialized yet
@@ -1169,25 +1339,36 @@ function App() {
     if (!currentRoomId || !roomState?.userId) return
 
     await localActionQueue.current.add('local-camera', async () => {
+      const publisherClient = getPublisherClient();
 
       const isPublishing = !!videoPublisherRef.current
       if (isPublishing) {
-        // Stop camera
+        // --- TURN OFF LOGIC ---
+
+        // 1. Stop pushing frames
         if (videoPublisherRef.current) {
           await videoPublisherRef.current.stop()
           videoPublisherRef.current = null
         }
 
-        // Stop video track
+        // 2. Tear down the track via MOQ (Triggers the freeze-frame clear on other clients!)
+        if (publisherClient) {
+          await stopVideoPublishing(publisherClient);
+        }
+
+        // 3. Stop local media tracks
         if (localStreamRef.current) {
           localStreamRef.current.getVideoTracks().forEach(track => {
             track.stop();
             localStreamRef.current?.removeTrack(track)
           })
-          localStreamRef.current = null
+
+          // Only nullify the whole stream if the mic is also off
+          if (localStreamRef.current.getAudioTracks().length === 0) {
+            localStreamRef.current = null;
+          }
         }
 
-        // Clear local video preview
         if (localVideoRef.current) {
           localVideoRef.current.srcObject = null
         }
@@ -1195,46 +1376,41 @@ function App() {
         videoTrackNameRef.current = null
         setIsCameraOn(false)
         console.debug('[App] Camera stopped')
-        sendMediaStateUpdate(false, isMicOn);
+
       } else {
+        // --- TURN ON LOGIC ---
         try {
-          // Start camera - connect to relay with dedicated publisher client
-          const publisherClient = await connectToRelayForPublishing(window.appSettings.relayUrl)
+          const pClient = publisherClient || await connectToRelayForPublishing(window.appSettings.relayUrl)
 
           const stream = await getUserMediaStream(true, isMicOn);
           localStreamRef.current = stream;
 
-          // Set local video preview
           if (localVideoRef.current) {
             localVideoRef.current.srcObject = stream
           }
 
-          // Generate track name and start publishing
           const trackPath = generateTrackName(currentRoomId, roomState.userId, 'video')
           videoTrackNameRef.current = trackPath
-          videoPublisherRef.current = await startVideoPublisher(publisherClient, stream, trackPath)
+
+          // 1. Explicitly Announce the track to the Relay
+          await startVideoPublishing(pClient, trackPath);
+
+          // 2. Start capturing and encoding frames
+          videoPublisherRef.current = await startVideoPublisher(pClient, stream, trackPath)
 
           setIsCameraOn(true)
-          setTimeout(() => sendMediaStateUpdate(true, isMicOn), 100)
           console.debug('[App] Camera started, publishing to:', trackPath)
         }
         catch (error) {
           console.error('[App] Failed to start camera:', error)
-
-          // Cleanup on failure
           if (localStreamRef.current) {
             localStreamRef.current.getVideoTracks().forEach(t => t.stop())
-            localStreamRef.current = null
           }
           setIsCameraOn(false)
         }
       }
-
-      // Send media state update after state change
-      // setTimeout(() => sendMediaStateUpdate(), 100)
-
     })
-  }, [currentRoomId, roomState?.userId, isCameraOn, isMicOn, sendMediaStateUpdate])
+  }, [currentRoomId, roomState?.userId, isCameraOn, isMicOn])
 
   const handleToggleMic = useCallback(async () => {
     if (!currentRoomId || !roomState?.userId) return
@@ -1345,87 +1521,6 @@ function App() {
           ),
         };
       });
-
-      const isRemoteUser = update.userId !== roomState?.userId;
-      // Handle Video Subscription Logic (only for remote users)
-      if (!isRemoteUser) return;
-
-      // Get the existing promise chain for this user (or start a new one)
-      const previousOperation = subscriberOperationQueues.current[update.userId] || Promise.resolve();
-
-      // Append this new update to the end of the line
-      const nextOperation = previousOperation.then(async () => {
-
-        // --- VIDEO LOGIC (Serialized) ---
-        const trackName = update.videoTrackName || `watchparty/${roomState?.roomId}/${update.userId}/video`;
-
-        if (update.isCameraOn && trackName) {
-          // CHECK: Only subscribe if we are NOT already subscribed
-          if (!subscriptionCleanupsRef.current[update.userId]) {
-            const canvas = remoteCanvasRefs.current[update.userId];
-            if (canvas) {
-              try {
-                // We AWAIT here. The next update cannot run until this finishes.
-                // This prevents the "Unsubscribe while Subscribing" crash.
-                // handleRemoteSubscription stores the cleanup internally
-                await handleRemoteSubscription(update.userId, trackName, canvas);
-              } catch (e) {
-                console.error(`[Queue] Video sub failed for ${update.userId}`, e);
-              }
-            }
-          } else {
-            console.debug(`[Queue] Already subscribed to video for ${update.userId}, skipping`);
-          }
-        }
-        else if (!update.isCameraOn) {
-          // Clean up VIDEO
-          const cleanup = subscriptionCleanupsRef.current[update.userId];
-          if (cleanup) {
-            console.debug(`[Queue] Camera OFF for ${update.userId} - Unsubscribing...`);
-            try {
-              await cleanup(); // Wait for network to finish unsubscribing
-            } catch (e) { console.warn(e); }
-
-            delete subscriptionCleanupsRef.current[update.userId];
-            subscriptionsRef.current.delete(update.userId);
-          }
-        }
-
-        // --- AUDIO LOGIC (Serialized) ---
-        const audioTrackName = update.audioTrackName || `watchparty/${roomState?.roomId}/${update.userId}/audio`;
-
-        if (update.isMicOn && audioTrackName) {
-          // CHECK: Only subscribe if not already subscribed
-          if (!audioSubscriptionCleanupsRef.current[update.userId]) {
-            console.debug(`[Queue] Mic ON for ${update.userId} - Subscribing audio`);
-            try {
-              const onTelemetry = createAudioTelemetryCallback(update.userId);
-              const cleanup = await subscribeToAudioDatagrams(audioTrackName, onTelemetry);
-              audioSubscriptionCleanupsRef.current[update.userId] = cleanup;
-            } catch (error) {
-              console.error(`[Queue] Audio sub failed for ${update.userId}:`, error);
-            }
-          }
-        }
-        else if (!update.isMicOn) {
-          // Clean up AUDIO
-          const audioCleanup = audioSubscriptionCleanupsRef.current[update.userId];
-          if (audioCleanup) {
-            console.debug(`[Queue] Mic OFF for ${update.userId} - Unsubscribing audio...`);
-            try {
-              await audioCleanup();
-            } catch (e) { console.warn(e); }
-
-            delete audioSubscriptionCleanupsRef.current[update.userId];
-          }
-        }
-
-      }).catch((err) => {
-        console.error(`[Queue] Critical error in media queue for ${update.userId}`, err);
-      });
-
-      // Update the Ref so the next event waits for this one
-      subscriberOperationQueues.current[update.userId] = nextOperation;
     });
 
 
@@ -1433,66 +1528,6 @@ function App() {
       unsubscribe();
     };
   }, [syncService, roomState]);
-
-  useEffect(() => {
-    if (!roomState || !roomState.users || !roomState.roomId) return;
-
-    roomState.users.forEach(user => {
-      if (user.id === roomState.userId) return;
-
-      // The Safety Check
-      if (!chatSubscriptionsRef.current.has(user.id)) {
-
-        // Subscribe & Mark
-        chatSubscriptionsRef.current.add(user.id);
-
-        const chatTrack = `watchparty/${roomState.roomId}/${user.id}/text`;
-        console.debug('[App] Auto-subscribing to chat for:', user.name);
-
-        const performSubscribe = async (attemptsLeft: number) => {
-          // delay 500ms
-          await new Promise(resolve => setTimeout(resolve, 500));
-          try {
-            await subscribeToChat(chatTrack, (text) => {
-              setChatHistory(prev => [...prev, {
-                sender: user.name,
-                text: text,
-                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-              }]);
-            });
-            console.debug(`[App] Chat subscription success for ${user.name}`);
-          } catch (e) {
-            console.warn(`[App] Failed to sub to chat for ${user.name}. Attempts left: ${attemptsLeft}`, e);
-
-            if (attemptsLeft > 0) {
-              // Retry delay (keep this at 500ms for subsequent fails)
-              setTimeout(() => performSubscribe(attemptsLeft - 1), 500);
-            } else {
-              chatSubscriptionsRef.current.delete(user.id);
-            }
-          }
-        };
-
-        setTimeout(() => performSubscribe(5), 50);
-      }
-      if (user.isCameraOn && !subscriptionsRef.current.has(user.id)) {
-        console.debug('[App] User has camera ON. Waiting for canvas to subscribe:', user.name);
-
-        // Use the helper to wait until the DOM is actually ready
-        waitForCanvas(user.id)
-          .then(async (canvas) => {
-            const trackName = user.videoTrackName || `watchparty/${roomState.roomId}/${user.id}/video`;
-            if (trackName) {
-              await handleRemoteSubscription(user.id, trackName, canvas);
-            }
-          })
-          .catch((e) => {
-            console.warn(`[App] Could not auto-sub to video for ${user.name}:`, e);
-          });
-      }
-    });
-
-  }, [roomState, participants]);
 
   // Cleanup webcam on leave room
   useEffect(() => {
