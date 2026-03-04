@@ -11,9 +11,9 @@ window.appSettings = {
   syncMaxAllowedDriftMs: 3000,
   deltaThresholdSeconds: 0.5,
   leaderBroadcastIntervalMs: 100,
-  wsUrl: "ws://localhost:8080",
+  wsUrl: "wss://watch-party.moqtail.dev/ws",
   wsReconnectDelayMs: 3000,
-  relayUrl: "https://localhost:4433",
+  relayUrl: "https://relay.moqtail.dev",
   // Webcam video encoder config (360p for low bandwidth)
   videoEncoderConfig: {
     codec: "avc1.42E01F", // H.264 Baseline Level 3.1
