@@ -6,8 +6,8 @@ WORKDIR /moqtail
 
 RUN git init . && \
     git remote add origin https://github.com/moqtail/moqtail.git && \
-    git fetch --depth 1 origin 76f60929073a16ae737215548803e59aa2c9fdd7 && \
-    git checkout 76f60929073a16ae737215548803e59aa2c9fdd7
+    git fetch --depth 1 origin 5632c45e7328f731c411a8cf825f09413eaa05cb && \
+    git checkout 5632c45e7328f731c411a8cf825f09413eaa05cb
 
 RUN cargo install --path apps/relay
 
