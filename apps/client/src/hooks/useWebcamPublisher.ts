@@ -97,7 +97,7 @@ const videoTrackName = generateTrackName(roomId, userId, 'video');
     fullTrackName: fullAudioName,
     forwardingPreference: ObjectForwardingPreference.Datagram,
     trackSource: { live: new LiveTrackSource(audioStream) },
-    publisherPriority: 128,
+    publisherPriority: 64,
     trackAlias: audioTrackAlias,
   });
 
@@ -117,7 +117,7 @@ const videoTrackName = generateTrackName(roomId, userId, 'video');
     fullTrackName: fullChatName,
     forwardingPreference: ObjectForwardingPreference.Subgroup,
     trackSource: { live: new LiveTrackSource(chatStream) },
-    publisherPriority: 128,
+    publisherPriority: 32,
     trackAlias: textTrackAlias, 
   });
 
@@ -581,7 +581,7 @@ export async function startVideoPublishing(moqClient: MOQtailClient, trackPath: 
     fullTrackName: fullVideoName,
     forwardingPreference: ObjectForwardingPreference.Subgroup,
     trackSource: { live: new LiveTrackSource(videoStream) },
-    publisherPriority: 128,
+    publisherPriority: 96,
     trackAlias: videoTrackAlias,
   });
 
