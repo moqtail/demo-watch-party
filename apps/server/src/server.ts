@@ -109,11 +109,11 @@ function handleMessage(ws: WebSocket, message: ClientMessage): void {
 
 function handleJoinRoom(ws: WebSocket, message: JoinRoomMessage): void {
   const role = message.type === 'join-as-leader' ? 'leader' : 'follower';
-  const { roomId, userName, mediaTrackName } = message;
+  const { roomId, userName, selectedContent } = message;
 
   console.log(`User "${userName}" attempting to join room "${roomId}" as ${role.toUpperCase()}`);
 
-  const result = roomManager.joinRoom(roomId, role, userName, mediaTrackName, ws);
+  const result = roomManager.joinRoom(roomId, role, userName, selectedContent, ws);
 
   if (!result.success) {
     console.log(`Join failed: ${result.error?.message}`);

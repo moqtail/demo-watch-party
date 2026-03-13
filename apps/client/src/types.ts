@@ -54,7 +54,7 @@ export interface JoinRoomMessage {
   type: "join-as-leader" | "join-as-follower";
   roomId: string;
   userName: string;
-  mediaTrackName: string;
+  selectedContent: string;
 }
 
 export interface VideoItem {

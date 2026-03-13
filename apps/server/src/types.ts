@@ -21,7 +21,7 @@ export interface User {
   name: string;
   role: UserRole;
   roomId: string;
-  mediaTrackName: string;
+  selectedContent: string;
   ws: any;
   isCameraOn: boolean;
   isMicOn: boolean;
@@ -69,7 +69,7 @@ export interface JoinRoomMessage {
   type: 'join-as-leader' | 'join-as-follower';
   roomId: string;
   userName: string;
-  mediaTrackName: string;
+  selectedContent: string;
 }
 
 export interface GetRoomsMessage {

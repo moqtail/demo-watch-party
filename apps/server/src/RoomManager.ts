@@ -86,7 +86,7 @@ export class RoomManager {
     roomId: string,
     role: UserRole,
     userName: string,
-    mediaTrackName: string,
+    selectedContent: string,
     ws: any
   ): { success: boolean; userId?: string; error?: ErrorMessage } {
     const roomExists = this.rooms.has(roomId);
@@ -143,7 +143,7 @@ export class RoomManager {
       name: userName,
       role,
       roomId,
-      mediaTrackName,
+      selectedContent,
       ws,
       isCameraOn: false,
       isMicOn: false,
@@ -155,7 +155,7 @@ export class RoomManager {
 
     if (role === 'leader') {
       room.leaderId = userId;
-      room.mediaName = mediaTrackName;
+      room.mediaName = selectedContent;
       //console.log(`[RoomManager] User ${userName} joined room ${roomId} as LEADER`);
     } else {
       //console.log(`[RoomManager] User ${userName} joined room ${roomId} as FOLLOWER`);

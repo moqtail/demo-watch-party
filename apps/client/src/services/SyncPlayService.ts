@@ -144,13 +144,13 @@ export class SyncPlayService {
     roomId: string,
     role: 'leader' | 'follower',
     userName: string,
-    mediaTrackName: string
+    selectedContent: string
   ): void {
     const message: JoinRoomMessage = {
       type: role === 'leader' ? 'join-as-leader' : 'join-as-follower',
       roomId,
       userName,
-      mediaTrackName,
+      selectedContent,
     };
 
     this.lastJoinMessage = message;
