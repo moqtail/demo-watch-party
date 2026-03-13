@@ -436,7 +436,7 @@ export const watchRoomNamespace = async (
         console.log(`[moq-api] Accepting pushed ${trackType} track: ${cleanPath}`);
         
         // 3. NOW we send PublishOk, because the App explicitly consented!
-        const publishOk = new PublishOk(msg.requestId, 1, 255, GroupOrder.Ascending, FilterType.LatestObject, undefined, undefined, []);
+        const publishOk = new PublishOk(msg.requestId, 1, 255, GroupOrder.Ascending, FilterType.NextGroupStart, undefined, undefined, []);
         await client.controlStream.send(publishOk);
       }
     } else {
@@ -507,7 +507,7 @@ export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: (
       priority: 1,
       groupOrder: GroupOrder.Original,
       forward: callback !== undefined,
-      filterType: FilterType.LatestObject,
+      filterType: FilterType.NextGroupStart,
     });
 
     if (res instanceof SubscribeError) {
@@ -785,7 +785,7 @@ export const subscribeToChat = async (
       fullTrackName,
       priority: 16,
       groupOrder: GroupOrder.Original,
-      filterType: FilterType.LatestObject, // Get latest messages
+      filterType: FilterType.NextGroupStart, // Get latest messages
       forward: true,
     });
 
