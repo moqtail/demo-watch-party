@@ -73,7 +73,7 @@ export class RoomManager {
         id: roomId,
         leaderId: null,
         users: new Map(),
-        mediaName: 'demo',
+        selectedContent: 'demo',
         currentPlaybackState: null,
       };
       this.rooms.set(roomId, room);
@@ -155,7 +155,7 @@ export class RoomManager {
 
     if (role === 'leader') {
       room.leaderId = userId;
-      room.mediaName = selectedContent;
+      room.selectedContent = selectedContent;
       //console.log(`[RoomManager] User ${userName} joined room ${roomId} as LEADER`);
     } else {
       //console.log(`[RoomManager] User ${userName} joined room ${roomId} as FOLLOWER`);
@@ -330,7 +330,7 @@ export class RoomManager {
         audioTrackName: u.audioTrackName,
       })),
       totalUsers: room.users.size,
-      mediaName: room.mediaName,
+      selectedContent: room.selectedContent,
       currentPlaybackState: room.currentPlaybackState,
     };
 
@@ -371,7 +371,7 @@ export class RoomManager {
         id: room.id,
         hasLeader: room.leaderId !== null,
         userCount: room.users.size,
-        videoName: room.mediaName,
+        videoName: room.selectedContent,
         leaderName: leader?.name ?? null,
       });
     });

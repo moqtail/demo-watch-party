@@ -41,7 +41,7 @@ export interface Room {
   id: string;
   leaderId: string | null;
   users: Map<string, User>;
-  mediaName: string;
+  selectedContent: string;
   currentPlaybackState: PlaybackState | null;
 }
 
@@ -124,7 +124,7 @@ export interface RoomStateMessage {
     audioTrackName: string | null;
   }>;
   totalUsers: number;
-  mediaName: string;
+  selectedContent: string;
   currentPlaybackState: PlaybackState | null;
 }
 

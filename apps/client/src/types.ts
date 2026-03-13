@@ -129,7 +129,7 @@ export interface RoomStateMessage {
     audioTrackName: string | null;
   }>;
   totalUsers: number;
-  mediaName: string;
+  selectedContent: string;
   currentPlaybackState: PlaybackPosition | null;
 }
 
