@@ -128,13 +128,13 @@ export function RoomControls({
           onClick={() => setShowCreateForm(!showCreateForm)}
           className={`join-button ${showCreateForm ? 'join-button--secondary' : ''}`}
         >
-          {showCreateForm ? 'Cancel' : 'Create New Room'}
+          {showCreateForm ? 'Cancel' : 'Create a New Room'}
         </button>
       </div>
 
       {showCreateForm && (
         <div className="create-room-card">
-          <h3 className="rooms-title">Create New Room</h3>
+          <h3 className="rooms-title">Create a New Room</h3>
 
           <div className="join-field">
             <label htmlFor="newRoomId" className="join-label">
