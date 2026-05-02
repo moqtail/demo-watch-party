@@ -33,7 +33,7 @@ let lastLogTime = performance.now()
 let moqObjectCount = 0
 
 self.onmessage = async (e) => {
-  let { type, canvas, payload, extensions, decoderConfig, serverTimestamp, contentType, newWidth, newHeight } = e.data
+  let { type, canvas, payload, extensions, decoderConfig, contentType, newWidth, newHeight } = e.data
 
   if (type === 'init') {
     ctx = canvas?.getContext?.('2d') ?? null
@@ -240,7 +240,6 @@ self.onmessage = async (e) => {
       })
       audioDecoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1 })
     }
-    const start = performance.now();
 
     // Skip frames if decoder is falling behind - keep latency low
     if (audioDecoder.decodeQueueSize > 3) {

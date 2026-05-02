@@ -21,7 +21,9 @@ use moqtail::model::control::client_setup::ClientSetup;
 use moqtail::model::control::constant::{self};
 use moqtail::model::control::control_message::ControlMessage;
 use moqtail::model::control::publish_namespace::PublishNamespace;
-use moqtail::model::control::subscribe_error::SubscribeError;
+use moqtail::model::control::request_error::RequestError;
+use moqtail::model::control::request_ok::RequestOk;
+use moqtail::model::control::subscribe::Subscribe;
 use moqtail::model::control::subscribe_ok::SubscribeOk;
 use moqtail::model::data::constant::ObjectStatus;
 use moqtail::model::data::object::Object;
@@ -29,6 +31,7 @@ use moqtail::model::data::subgroup_header::SubgroupHeader;
 use moqtail::model::data::subgroup_object::SubgroupObject;
 use moqtail::transport::control_stream_handler::ControlStreamHandler;
 use moqtail::transport::data_stream_handler::{HeaderInfo, SendDataStream};
+use wtransport::endpoint::ConnectOptions;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::thread;
@@ -81,8 +84,12 @@ impl Client {
         let c = ClientConfig::builder().with_bind_default();
         let config = c.with_native_certs().build();
 
+        let options = ConnectOptions::builder(endpoint.as_str())
+            .add_header("wt-available-protocols", "\"moqt-16\"")
+            .build();
+
         let connection = match Endpoint::client(config) {
-            Ok(client) => match client.connect(endpoint.as_str()).await {
+            Ok(client) => match client.connect(options).await {
                 Ok(conn) => Arc::new(conn),
                 Err(e) => {
                     error!("Failed to connect to {}: {:?}", endpoint, e);
@@ -99,7 +106,7 @@ impl Client {
 
         let mut control_stream_handler = ControlStreamHandler::new(send_stream, recv_stream);
 
-        let client_setup = ClientSetup::new([constant::DRAFT_14].to_vec(), [].to_vec());
+        let client_setup = ClientSetup::new([].to_vec());
 
         match control_stream_handler.send_impl(&client_setup).await {
             Ok(_) => info!("Client setup sent successfully"),
@@ -119,20 +126,6 @@ impl Client {
         };
 
         info!("Received server setup: {:?}", server_setup);
-
-        // compare the server setup with the client setup
-        if server_setup.selected_version != constant::DRAFT_14 {
-            error!(
-                "Server setup version mismatch: expected {:0X}, got {}",
-                constant::DRAFT_14,
-                server_setup.selected_version
-            );
-            return Err(anyhow::anyhow!(
-                "Server setup version mismatch: expected {:0X}, got {}",
-                constant::DRAFT_14,
-                server_setup.selected_version
-            ));
-        }
 
         self.control_stream_handler = Some(Arc::new(Mutex::new(control_stream_handler)));
 
@@ -296,10 +289,7 @@ impl Client {
                         .await
                         .insert(m.track_name.as_str(), sender);
 
-                    info!(
-                        "Created new subscriber for track: {}",
-                        m.track_name.clone()
-                    );
+                    info!("Created new subscriber for track: {}", m.track_name.clone());
 
                     // open a unidirectional stream
                     let connection = connection.clone();
@@ -329,7 +319,7 @@ impl Client {
                                     catalog_track_alias,
                                     group_id,
                                     1,
-                                    1,
+                                    Some(1),
                                     false,
                                     false,
                                 );
@@ -358,7 +348,7 @@ impl Client {
                                     catalog_track_alias,
                                     group_id,
                                     Some(1u64),
-                                    1,
+                                    Some(1),
                                 )
                                 .unwrap();
 
@@ -391,7 +381,7 @@ impl Client {
                                     timeline_track_alias,
                                     group_id,
                                     1,
-                                    1,
+                                    Some(1),
                                     false,
                                     false,
                                 );
@@ -420,7 +410,7 @@ impl Client {
                                     timeline_track_alias,
                                     group_id,
                                     Some(1u64),
-                                    1,
+                                    Some(1),
                                 )
                                 .unwrap();
 
@@ -448,10 +438,7 @@ impl Client {
 
                             info!("Waiting for events for track_name: {}", m.track_name);
                             let event = recv.recv().await;
-                            info!(
-                                "Received event for track_name: {}",
-                                m.track_name
-                            );
+                            info!("Received event for track_name: {}", m.track_name);
 
                             if event.is_none() {
                                 info!("No more events");
@@ -485,7 +472,7 @@ impl Client {
                                         track_alias,
                                         frame.group_id,
                                         1,
-                                        1,
+                                        Some(1),
                                         false,
                                         false,
                                     );
@@ -535,7 +522,7 @@ impl Client {
                                         track_alias,
                                         frame.group_id,
                                         Some(1u64),
-                                        1,
+                                        Some(1),
                                     )
                                     .unwrap();
                                     // send the object
@@ -576,7 +563,7 @@ impl Client {
         let control_stream_handler = self.control_stream_handler.clone().unwrap();
         let mut control_stream_handler = control_stream_handler.lock().await;
         info!("Control stream handler locked");
-        let msg = SubscribeOk::new_ascending_with_content(request_id, track_alias, 0, None, None);
+        let msg = SubscribeOk::new(request_id, track_alias,[].to_vec(), [].to_vec());
         control_stream_handler.send_impl(&msg).await.unwrap();
         info!("SubscribeOk message sent successfully");
     }
@@ -586,9 +573,10 @@ impl Client {
         let control_stream_handler = self.control_stream_handler.clone().unwrap();
         let mut control_stream_handler = control_stream_handler.lock().await;
         info!("Control stream handler locked");
-        let msg = SubscribeError {
+        let msg = RequestError {
             request_id,
-            error_code: constant::SubscribeErrorCode::Unauthorized,
+            error_code: constant::RequestErrorCode::Unauthorized,
+            retry_interval: 0u64,
             reason_phrase: ReasonPhrase::try_new("Unauthorized".to_string()).unwrap(),
         };
         control_stream_handler.send_impl(&msg).await.unwrap();
@@ -608,8 +596,8 @@ impl Client {
 
         let announce_ok = control_stream_handler.next_message().await;
         match announce_ok {
-            Ok(ControlMessage::PublishNamespaceOk(m)) => {
-                info!("Received publish namespace ok message: {:?}", m);
+            Ok(ControlMessage::RequestOk(m)) => {
+                info!("Received request ok message: {:?}", m);
                 Ok(())
             }
             Ok(_) => {

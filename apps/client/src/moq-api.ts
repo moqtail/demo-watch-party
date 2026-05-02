@@ -27,21 +27,18 @@ import {
   GroupOrder,
   FullTrackName,
   Location,
-  FetchError,
   Tuple,
   FilterType,
-  SubscribeError,
   MoqtObject,
   ExtensionHeaders,
   ExtensionHeader,
-  PublishOk,
-  PublishError,
+  RequestOk,
   ReasonPhrase,
-  PublishErrorCode,
+  RequestError,
+  RequestErrorCode,
 } from 'moqtail';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
-const SUPPORTED_VERSIONS = [0xFF00000E]; //constants -> draft 14
 
 let moqClient: MOQtailClient | null = null;
 
@@ -127,7 +124,6 @@ async function getMOQClient(): Promise<MOQtailClient> {
     try {
       moqClient = await MOQtailClient.new({
         url: MOQ_RELAY_URL,
-        supportedVersions: SUPPORTED_VERSIONS,
         dataStreamTimeoutMs: 10000,
         controlStreamTimeoutMs: 5000,
         callbacks: {
@@ -184,7 +180,7 @@ export async function fetchRangeStreamingWithMOQ(
     priority: 1,
     groupOrder: GroupOrder.Original,
     typeAndProps: {
-      type: FetchType.StandAlone,
+      type: FetchType.Standalone,
       props: {
         fullTrackName: fullTrackName,
         startLocation,
@@ -193,7 +189,7 @@ export async function fetchRangeStreamingWithMOQ(
     },
   });
 
-  if (res instanceof FetchError) {
+  if (res instanceof RequestError) {
     throw new Error(
       `MOQ fetch failed: ${res.errorCode} - ${res.reasonPhrase.phrase}`,
     );
@@ -235,7 +231,7 @@ async function fetchRangeBytesWithMOQ(
     priority: 1,
     groupOrder: GroupOrder.Original,
     typeAndProps: {
-      type: FetchType.StandAlone,
+      type: FetchType.Standalone,
       props: {
         fullTrackName,
         startLocation,
@@ -244,7 +240,7 @@ async function fetchRangeBytesWithMOQ(
     },
   });
 
-  if (res instanceof FetchError) {
+  if (res instanceof RequestError) {
     throw new Error(
       `MOQ fetch failed: ${res.errorCode} - ${res.reasonPhrase.phrase}`,
     );
@@ -413,7 +409,7 @@ export const watchRoomNamespace = async (
       if (!shouldAccept) {
         console.log(`[moq-api] Rejecting pushed track (Local/Ignored): ${cleanPath}`);
         
-        const publishError = new PublishError(msg.requestId, 4, new ReasonPhrase("Uninterested") );
+        const publishError = new RequestError(msg.requestId, RequestErrorCode.Uninterested, 0n, new ReasonPhrase("Uninterested") );
         await client.controlStream.send(publishError);
         
         let localId: bigint | undefined;
@@ -436,8 +432,8 @@ export const watchRoomNamespace = async (
         console.log(`[moq-api] Accepting pushed ${trackType} track: ${cleanPath}`);
         
         // 3. NOW we send PublishOk, because the App explicitly consented!
-        const publishOk = new PublishOk(msg.requestId, 1, 255, GroupOrder.Ascending, FilterType.NextGroupStart, undefined, undefined, []);
-        await client.controlStream.send(publishOk);
+        const requestOk = new RequestOk(msg.requestId, []);
+        await client.controlStream.send(requestOk);
       }
     } else {
       console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
@@ -510,8 +506,8 @@ export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: (
       filterType: FilterType.NextGroupStart,
     });
 
-    if (res instanceof SubscribeError) {
-      console.error('[moq-api] Subscribe refused:', JSON.stringify(res.errorReason));
+    if (res instanceof RequestError) {
+      console.error('[moq-api] Subscribe refused:', JSON.stringify(res.errorCode));
       // alert('Subscribe refused: ' + JSON.stringify(res.errorReason));
       return;
     }
@@ -583,8 +579,6 @@ export const subscribeToPeer = async (
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('subscribeToPeer | Could not get canvas context');
 
-  let isConfigured = false;
-
   try {
     // delay for 300ms
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -596,8 +590,8 @@ export const subscribeToPeer = async (
       filterType: FilterType.NextGroupStart, // Start from latest group (live)
     });
 
-    if (res instanceof SubscribeError) {
-      throw new Error(`Subscribe refused: ${res}`);
+    if (res instanceof RequestError) {
+      throw new Error(`Subscribe refused: ${res.errorCode} - ${res.reasonPhrase.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
@@ -609,7 +603,7 @@ export const subscribeToPeer = async (
     let activeConfig: Uint8Array | null = null; // Store the current config
 
     // 3. Read Loop
-    let decoder;
+    let decoder:VideoDecoder;
     (async () => {
       try {
         let reinit_decoder = false;
@@ -685,7 +679,6 @@ export const subscribeToPeer = async (
                 });
 
                 activeConfig = configHeader.config; // Update our record
-                isConfigured = true;
                 reinit_decoder = false;
               }
             }
@@ -789,8 +782,8 @@ export const subscribeToChat = async (
       forward: true,
     });
 
-    if (res instanceof SubscribeError) {
-      throw new Error(`Chat Subscribe refused: ${res.errorCode} - ${res.errorReason.phrase}`);
+    if (res instanceof RequestError) {
+      throw new Error(`Chat Subscribe refused: ${res.errorCode} - ${res.reasonPhrase.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
@@ -933,9 +926,9 @@ export const subscribeToAudioDatagrams = async (
       forward: true,
     });
 
-    if (res instanceof SubscribeError) {
+    if (res instanceof RequestError) {
       datagramHandlers.delete(trackNameStr);
-      throw new Error(`Audio Subscribe refused: ${res}`);
+      throw new Error(`Audio Subscribe refused: ${res.errorCode} - ${res.reasonPhrase.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
@@ -1104,7 +1097,6 @@ export const decodeVideoStream = (
 
   const reader = stream.getReader();
   let activeConfig: Uint8Array | null = null;
-  let isConfigured = false;
 
   let reinit_decoder = false;
 
@@ -1171,7 +1163,6 @@ export const decodeVideoStream = (
                 optimizeForLatency: true,
               });
               activeConfig = configHeader.config;
-              isConfigured = true;
               reinit_decoder = false;
             }
           }

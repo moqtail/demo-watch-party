@@ -34,8 +34,6 @@ interface SyncStatusIndicatorProps {
   pacingRate?: number;
   onPacingRateChange?: (val: number) => void;
 
-  minDriftMs?: number; // Minimum allowed drift in milliseconds
-  maxDriftMs?: number; // Maximum allowed drift in milliseconds
   isLive?: boolean;
 }
 
@@ -54,8 +52,6 @@ export function SyncStatusIndicator({
   pacingRate = 0.1,
   onPacingRateChange,
 
-  minDriftMs = 10,
-  maxDriftMs = 5000,
   isLive = false,
 }: SyncStatusIndicatorProps) {
   const [showSettings, setShowSettings] = useState(false);
