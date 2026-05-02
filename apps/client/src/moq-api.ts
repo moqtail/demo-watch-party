@@ -408,22 +408,11 @@ export const watchRoomNamespace = async (
       
       if (!shouldAccept) {
         console.log(`[moq-api] Rejecting pushed track (Local/Ignored): ${cleanPath}`);
-        
-        const publishError = new RequestError(msg.requestId, RequestErrorCode.Uninterested, 0n, new ReasonPhrase("Uninterested") );
+
+        const publishError = new RequestError(msg.requestId, RequestErrorCode.Uninterested, 0n, new ReasonPhrase("Uninterested"));
         await client.controlStream.send(publishError);
-        
-        let localId: bigint | undefined;
-        for (const [key, value] of client.subscriptionAliasMap.entries()) {
-            if (value === msg.trackAlias) localId = key;
-        }
-        if (localId !== undefined) {
-             client.requestIdMap.removeMappingByRequestId(localId);
-             client.subscriptionAliasMap.delete(localId);
-        }
-        client.aliasFullTrackNameMap.delete(msg.trackAlias);
-        client.subscriptions.delete(msg.trackAlias);
-        
-        return; 
+
+        return;
       }
 
       inboundTrackMap.set(msg.requestId, cleanPath);
@@ -490,6 +479,7 @@ client.onPeerPublishDone = async (msg) => {
 
   return () => {
     client.onPeerPublish = undefined;
+    client.onPeerPublishDone = undefined;
     console.log(`[moq-api] Stopped watching namespace: ${namespaceStr}`);
   };
 };
