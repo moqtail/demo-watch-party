@@ -22,7 +22,6 @@ import {
   MoqtObject,
   Location,
   LiveTrackSource,
-  PublishNamespaceError,
   ExtensionHeaders,
 } from 'moqtail';
 
@@ -49,7 +48,6 @@ let publisherClient: MOQtailClient | null = null;
 
 // Cache for audio track alias - so mic toggle uses same alias
 const audioTrackAliasCache = new Map<string, bigint>();
-let audioNamespacePublished = new Set<string>();
 
 let videoTrackAlias : bigint
 let audioTrackAlias : bigint
@@ -76,7 +74,7 @@ const videoTrackName = generateTrackName(roomId, userId, 'video');
   // Note: We no longer publish the Video Track here! 
   // We just initialize a dummy controller so currentSession is fully populated.
   let dummyVCtrl: ReadableStreamDefaultController<MoqtObject>;
-  const dummyVideoStream = new ReadableStream<MoqtObject>({
+  new ReadableStream<MoqtObject>({
     start(c) { dummyVCtrl = c; }
   });
 
@@ -216,7 +214,7 @@ function createFullTrackName(trackPath: string): FullTrackName {
  * Start publishing webcam video to the MOQT relay
  */
 export async function startVideoPublisher(
-  moqClient: MOQtailClient, // Kept for signature compatibility, unused
+  _moqClient: MOQtailClient, // Kept for signature compatibility, unused
   stream: MediaStream,
   trackPath: string, // Unused, we use the session
 ): Promise<{ stop: () => Promise<void> }> {
@@ -338,7 +336,6 @@ export async function startAudioPublisher(
 
   // Use cached track alias or create new one (so mic toggle uses same alias)
   let audioTrackAlias = audioTrackAliasCache.get(trackPath);
-  const isFirstTime = !audioTrackAlias;
   if (!audioTrackAlias) {
     audioTrackAlias = BigInt(Math.floor(Math.random() * 100000) + 2000);
     audioTrackAliasCache.set(trackPath, audioTrackAlias);
@@ -356,7 +353,6 @@ export async function startAudioPublisher(
       chunk.copyTo(payload);
 
       datagramCount++;
-      const currentObjId = audioObjectId;
       /*
       if (datagramCount <= 1000) {
         const firstBytes = Array.from(payload.slice(0, 16)).map(b => b.toString(16).padStart(2, '0')).join(' ');

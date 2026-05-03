@@ -37,7 +37,6 @@ import {
   PublishOk,
   PublishError,
   ReasonPhrase,
-  PublishErrorCode,
 } from 'moqtail';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
@@ -136,6 +135,13 @@ async function getMOQClient(): Promise<MOQtailClient> {
           onSessionTerminated: (reason?: unknown) => console.warn('[moq-api] MOQ session terminated:', reason)
         }
       });
+
+      // If you want to set an early discard policy, you can do it 
+      // here before any fetch/subscribe calls
+      // The following is an example that discards subgroups
+      // that are not received within 1 second starting
+      // from the first received object in that subgroup
+      // moqClient.setEarlyDiscardPolicy( { subgroupReceiveTimeout: 1000 } );
 
       //console.log('[moq-api] Connected to MOQ relay successfully');
     } catch (error) {
@@ -583,8 +589,6 @@ export const subscribeToPeer = async (
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('subscribeToPeer | Could not get canvas context');
 
-  let isConfigured = false;
-
   try {
     // delay for 300ms
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -609,7 +613,7 @@ export const subscribeToPeer = async (
     let activeConfig: Uint8Array | null = null; // Store the current config
 
     // 3. Read Loop
-    let decoder;
+    let decoder: VideoDecoder | undefined;
     (async () => {
       try {
         let reinit_decoder = false;
@@ -685,7 +689,6 @@ export const subscribeToPeer = async (
                 });
 
                 activeConfig = configHeader.config; // Update our record
-                isConfigured = true;
                 reinit_decoder = false;
               }
             }
@@ -735,14 +738,14 @@ export const subscribeToPeer = async (
     // Return a cleanup function
     return () => {
     stop = true;
-    if (decoder.state === 'configured') {
-      decoder.flush().then(() => {
-        if (decoder.state !== 'closed') decoder.close();
+    if (decoder?.state === 'configured') {
+      decoder!.flush().then(() => {
+        if (decoder!.state !== 'closed') decoder!.close();
       }).catch(() => {
-        if (decoder.state !== 'closed') decoder.close();
+        if (decoder!.state !== 'closed') decoder!.close();
       });
-    } else if (decoder.state !== 'closed') {
-      decoder.close();
+    } else if (decoder?.state !== 'closed') {
+      decoder!.close();
     }
     
     console.log(`[moq-api] subscribeToPeer | Cleaning up peer subscription for: ${fullTrackName.name}`);
@@ -796,7 +799,7 @@ export const subscribeToChat = async (
     subscriptionRequestId = res.requestId;
     activeSubscriptionIds.add(subscriptionRequestId);
     const reader = res.stream.getReader();
-    const decoder = new TextDecoder();
+    const textDecoder = new TextDecoder();
 
     (async () => {
       try {
@@ -805,7 +808,7 @@ export const subscribeToChat = async (
           if (done) break;
 
           if (moqtObject && moqtObject.payload) {
-            const text = decoder.decode(moqtObject.payload);
+            const text = textDecoder.decode(moqtObject.payload);
             onMessage(text);
           }
         }
@@ -1018,7 +1021,7 @@ export const acceptAudioPublishDatagrams = async (
   const handler: DatagramHandler = (moqtObject: MoqtObject) => {
     datagramCount++;
     if (datagramCount <= 10 || datagramCount % 100 === 0) {
-      console.log(`[moq-api] Received Audio datagram #${datagramCount}`);
+      console.log(`[moq-api] Received audio datagram #${datagramCount}`);
     }
 
     const payloadCopy = new Uint8Array(moqtObject.payload!);
@@ -1028,8 +1031,8 @@ export const acceptAudioPublishDatagrams = async (
       const timestampHeader = headers.find((ts) => ExtensionHeader.isCaptureTimestamp(ts));
       
       if (timestampHeader && timestampHeader.timestamp != null) {
-        const captureTime = Number(timestampHeader.timestamp);
-        const latency = Math.max(0, Date.now() - captureTime);
+        const _captureTime = Number(timestampHeader.timestamp);
+        const latency = Math.max(0, Date.now() - _captureTime);
         
         onTelemetry({
           type: 'audio',
@@ -1104,7 +1107,6 @@ export const decodeVideoStream = (
 
   const reader = stream.getReader();
   let activeConfig: Uint8Array | null = null;
-  let isConfigured = false;
 
   let reinit_decoder = false;
 
@@ -1171,7 +1173,6 @@ export const decodeVideoStream = (
                 optimizeForLatency: true,
               });
               activeConfig = configHeader.config;
-              isConfigured = true;
               reinit_decoder = false;
             }
           }

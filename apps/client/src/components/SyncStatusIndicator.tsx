@@ -54,8 +54,6 @@ export function SyncStatusIndicator({
   pacingRate = 0.1,
   onPacingRateChange,
 
-  minDriftMs = 10,
-  maxDriftMs = 5000,
   isLive = false,
 }: SyncStatusIndicatorProps) {
   const [showSettings, setShowSettings] = useState(false);
