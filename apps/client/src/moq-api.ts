@@ -27,21 +27,19 @@ import {
   GroupOrder,
   FullTrackName,
   Location,
-  FetchError,
   Tuple,
   FilterType,
-  SubscribeError,
   MoqtObject,
   ExtensionHeaders,
   ExtensionHeader,
-  PublishOk,
-  PublishError,
+  RequestOk,
   ReasonPhrase,
-  PublishErrorCode,
+  RequestError,
+  RequestErrorCode,
 } from 'moqtail';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
-const SUPPORTED_VERSIONS = [0xFF00000E]; //constants -> draft 14
+
 
 let moqClient: MOQtailClient | null = null;
 
@@ -127,7 +125,6 @@ async function getMOQClient(): Promise<MOQtailClient> {
     try {
       moqClient = await MOQtailClient.new({
         url: MOQ_RELAY_URL,
-        supportedVersions: SUPPORTED_VERSIONS,
         dataStreamTimeoutMs: 10000,
         controlStreamTimeoutMs: 5000,
         callbacks: {
@@ -136,6 +133,12 @@ async function getMOQClient(): Promise<MOQtailClient> {
           onSessionTerminated: (reason?: unknown) => console.warn('[moq-api] MOQ session terminated:', reason)
         }
       });
+
+      const earlyDiscardConfig = window.appSettings.earlyDiscardPolicy;
+      if (earlyDiscardConfig) {
+        moqClient.setEarlyDiscardPolicy(earlyDiscardConfig);
+        console.log('[moq-api] Early discard policy applied:', earlyDiscardConfig);
+      }
 
       //console.log('[moq-api] Connected to MOQ relay successfully');
     } catch (error) {
@@ -184,7 +187,7 @@ export async function fetchRangeStreamingWithMOQ(
     priority: 1,
     groupOrder: GroupOrder.Original,
     typeAndProps: {
-      type: FetchType.StandAlone,
+      type: FetchType.Standalone,
       props: {
         fullTrackName: fullTrackName,
         startLocation,
@@ -193,7 +196,7 @@ export async function fetchRangeStreamingWithMOQ(
     },
   });
 
-  if (res instanceof FetchError) {
+  if (res instanceof RequestError) {
     throw new Error(
       `MOQ fetch failed: ${res.errorCode} - ${res.reasonPhrase.phrase}`,
     );
@@ -235,7 +238,7 @@ async function fetchRangeBytesWithMOQ(
     priority: 1,
     groupOrder: GroupOrder.Original,
     typeAndProps: {
-      type: FetchType.StandAlone,
+      type: FetchType.Standalone,
       props: {
         fullTrackName,
         startLocation,
@@ -244,7 +247,7 @@ async function fetchRangeBytesWithMOQ(
     },
   });
 
-  if (res instanceof FetchError) {
+  if (res instanceof RequestError) {
     throw new Error(
       `MOQ fetch failed: ${res.errorCode} - ${res.reasonPhrase.phrase}`,
     );
@@ -412,22 +415,11 @@ export const watchRoomNamespace = async (
       
       if (!shouldAccept) {
         console.log(`[moq-api] Rejecting pushed track (Local/Ignored): ${cleanPath}`);
-        
-        const publishError = new PublishError(msg.requestId, 4, new ReasonPhrase("Uninterested") );
+
+        const publishError = new RequestError(msg.requestId, RequestErrorCode.Uninterested, 0n, new ReasonPhrase("Uninterested"));
         await client.controlStream.send(publishError);
-        
-        let localId: bigint | undefined;
-        for (const [key, value] of client.subscriptionAliasMap.entries()) {
-            if (value === msg.trackAlias) localId = key;
-        }
-        if (localId !== undefined) {
-             client.requestIdMap.removeMappingByRequestId(localId);
-             client.subscriptionAliasMap.delete(localId);
-        }
-        client.aliasFullTrackNameMap.delete(msg.trackAlias);
-        client.subscriptions.delete(msg.trackAlias);
-        
-        return; 
+
+        return;
       }
 
       inboundTrackMap.set(msg.requestId, cleanPath);
@@ -436,8 +428,8 @@ export const watchRoomNamespace = async (
         console.log(`[moq-api] Accepting pushed ${trackType} track: ${cleanPath}`);
         
         // 3. NOW we send PublishOk, because the App explicitly consented!
-        const publishOk = new PublishOk(msg.requestId, 1, 255, GroupOrder.Ascending, FilterType.NextGroupStart, undefined, undefined, []);
-        await client.controlStream.send(publishOk);
+        const requestOk = new RequestOk(msg.requestId, []);
+        await client.controlStream.send(requestOk);
       }
     } else {
       console.warn(`[moq-api] Received unrelated PUBLISH: ${cleanPath}`);
@@ -494,6 +486,7 @@ client.onPeerPublishDone = async (msg) => {
 
   return () => {
     client.onPeerPublish = undefined;
+    client.onPeerPublishDone = undefined;
     console.log(`[moq-api] Stopped watching namespace: ${namespaceStr}`);
   };
 };
@@ -510,8 +503,8 @@ export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: (
       filterType: FilterType.NextGroupStart,
     });
 
-    if (res instanceof SubscribeError) {
-      console.error('[moq-api] Subscribe refused:', JSON.stringify(res.errorReason));
+    if (res instanceof RequestError) {
+      console.error('[moq-api] Subscribe refused:', JSON.stringify(res.errorCode));
       // alert('Subscribe refused: ' + JSON.stringify(res.errorReason));
       return;
     }
@@ -583,8 +576,6 @@ export const subscribeToPeer = async (
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('subscribeToPeer | Could not get canvas context');
 
-  let isConfigured = false;
-
   try {
     // delay for 300ms
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -596,8 +587,8 @@ export const subscribeToPeer = async (
       filterType: FilterType.NextGroupStart, // Start from latest group (live)
     });
 
-    if (res instanceof SubscribeError) {
-      throw new Error(`Subscribe refused: ${res}`);
+    if (res instanceof RequestError) {
+      throw new Error(`Subscribe refused: ${res.errorCode} - ${res.reasonPhrase.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
@@ -609,7 +600,7 @@ export const subscribeToPeer = async (
     let activeConfig: Uint8Array | null = null; // Store the current config
 
     // 3. Read Loop
-    let decoder;
+    let decoder:VideoDecoder;
     (async () => {
       try {
         let reinit_decoder = false;
@@ -685,7 +676,6 @@ export const subscribeToPeer = async (
                 });
 
                 activeConfig = configHeader.config; // Update our record
-                isConfigured = true;
                 reinit_decoder = false;
               }
             }
@@ -735,14 +725,14 @@ export const subscribeToPeer = async (
     // Return a cleanup function
     return () => {
     stop = true;
-    if (decoder.state === 'configured') {
-      decoder.flush().then(() => {
-        if (decoder.state !== 'closed') decoder.close();
+    if (decoder?.state === 'configured') {
+      decoder!.flush().then(() => {
+        if (decoder!.state !== 'closed') decoder!.close();
       }).catch(() => {
-        if (decoder.state !== 'closed') decoder.close();
+        if (decoder!.state !== 'closed') decoder!.close();
       });
-    } else if (decoder.state !== 'closed') {
-      decoder.close();
+    } else if (decoder?.state !== 'closed') {
+      decoder!.close();
     }
     
     console.log(`[moq-api] subscribeToPeer | Cleaning up peer subscription for: ${fullTrackName.name}`);
@@ -789,14 +779,14 @@ export const subscribeToChat = async (
       forward: true,
     });
 
-    if (res instanceof SubscribeError) {
-      throw new Error(`Chat Subscribe refused: ${res.errorCode} - ${res.errorReason.phrase}`);
+    if (res instanceof RequestError) {
+      throw new Error(`Chat Subscribe refused: ${res.errorCode} - ${res.reasonPhrase.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
     activeSubscriptionIds.add(subscriptionRequestId);
     const reader = res.stream.getReader();
-    const decoder = new TextDecoder();
+    const textDecoder = new TextDecoder();
 
     (async () => {
       try {
@@ -805,7 +795,7 @@ export const subscribeToChat = async (
           if (done) break;
 
           if (moqtObject && moqtObject.payload) {
-            const text = decoder.decode(moqtObject.payload);
+            const text = textDecoder.decode(moqtObject.payload);
             onMessage(text);
           }
         }
@@ -933,9 +923,9 @@ export const subscribeToAudioDatagrams = async (
       forward: true,
     });
 
-    if (res instanceof SubscribeError) {
+    if (res instanceof RequestError) {
       datagramHandlers.delete(trackNameStr);
-      throw new Error(`Audio Subscribe refused: ${res}`);
+      throw new Error(`Audio Subscribe refused: ${res.errorCode} - ${res.reasonPhrase.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
@@ -1018,7 +1008,7 @@ export const acceptAudioPublishDatagrams = async (
   const handler: DatagramHandler = (moqtObject: MoqtObject) => {
     datagramCount++;
     if (datagramCount <= 10 || datagramCount % 100 === 0) {
-      console.log(`[moq-api] Received Audio datagram #${datagramCount}`);
+      console.log(`[moq-api] Received audio datagram #${datagramCount}`);
     }
 
     const payloadCopy = new Uint8Array(moqtObject.payload!);
@@ -1028,8 +1018,8 @@ export const acceptAudioPublishDatagrams = async (
       const timestampHeader = headers.find((ts) => ExtensionHeader.isCaptureTimestamp(ts));
       
       if (timestampHeader && timestampHeader.timestamp != null) {
-        const captureTime = Number(timestampHeader.timestamp);
-        const latency = Math.max(0, Date.now() - captureTime);
+        const _captureTime = Number(timestampHeader.timestamp);
+        const latency = Math.max(0, Date.now() - _captureTime);
         
         onTelemetry({
           type: 'audio',
@@ -1090,6 +1080,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', () => {
     disconnectMOQ().catch((e) => console.error('[moq-api] error in disconnectMOQ', e));
   });
+
 }
 
 export const decodeVideoStream = (
@@ -1104,7 +1095,6 @@ export const decodeVideoStream = (
 
   const reader = stream.getReader();
   let activeConfig: Uint8Array | null = null;
-  let isConfigured = false;
 
   let reinit_decoder = false;
 
@@ -1171,7 +1161,6 @@ export const decodeVideoStream = (
                 optimizeForLatency: true,
               });
               activeConfig = configHeader.config;
-              isConfigured = true;
               reinit_decoder = false;
             }
           }

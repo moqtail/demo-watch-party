@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::models::{TrackData, TrackType};
 use bytes::Bytes;
 use serde::Serialize;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -79,23 +78,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum PackagingType {
-    #[serde(rename = "loc")]
-    LOC,
     #[serde(rename = "chunk-per-object")]
     ChunkPerObject,
     #[serde(rename = "timeline")]
     Timeline,
 }
 
-impl PackagingType {
-    pub fn to_string(&self) -> String {
-        match self {
-            PackagingType::LOC => "loc".to_string(),
-            PackagingType::ChunkPerObject => "chunk-per-object".to_string(),
-            PackagingType::Timeline => "timeline".to_string(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Catalog {
@@ -195,7 +183,4 @@ impl CatalogTrack {
         }
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap()
-    }
 }

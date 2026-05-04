@@ -57,9 +57,8 @@ Section 7.1. Timeline track payload
       January 1, 1970 (midnight UTC/GMT).
 */
 
-use crate::models::{TrackData, TrackType};
+use crate::models::TrackData;
 use bytes::Bytes;
-use tracing::warn;
 use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
@@ -79,24 +78,6 @@ pub struct TimelineRecord {
     pub version: u32,
 }
 
-impl TimelineRecord {
-    pub fn new(
-        media_pts: u64,
-        start: Option<Location>,
-        end: Option<Location>,
-        wallclock: u64,
-        metadata: Option<String>,
-    ) -> Self {
-        Self {
-            media_pts,
-            start,
-            end,
-            wallclock,
-            metadata,
-            version: 1,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timeline {
@@ -117,9 +98,6 @@ impl TrackData for Timeline {
     fn track_name(&self) -> String {
         self.track_name.clone()
     }
-    fn track_type(&self) -> TrackType {
-        TrackType::Timeline
-    }
     fn payload(&self) -> Bytes {
         Bytes::from(self.to_json())
     }
@@ -134,26 +112,6 @@ impl Timeline {
         serde_json::to_string(self).unwrap()
     }
 
-    pub fn add_record(&mut self, records: Vec<TimelineRecord>) -> bool {
-        // don't allow records if there events with the same media_pts
-        let mut changed = false;
-        for record in &records {
-            if self.records.iter().any(|r| r.media_pts == record.media_pts) {
-                warn!("Skipping record with media_pts {:?}", record.media_pts);
-                continue;
-            }
-            changed = true;
-            let mut new = record.clone();
-            new.version = self.version + 1;
-            self.records.push(new);
-        }
-        if changed {
-            // increment version and update generated_at
-            self.version += 1;
-            self.generated_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
-        }
-        changed
-    }
 }
 
 

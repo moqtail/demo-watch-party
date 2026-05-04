@@ -16,7 +16,8 @@ use crate::indexer;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use moqtail::model::control::control_message::ControlMessageTrait;
 use moqtail::model::control::fetch::Fetch;
-use moqtail::model::data::fetch_object::FetchObject;
+use moqtail::model::data::constant::ObjectForwardingPreference;
+use moqtail::model::data::fetch_object::{FetchObject, FetchObjectContext, FetchObjectPayload};
 use serde::Deserialize;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -158,17 +159,17 @@ pub async fn handle_fetch_request(
     file.seek(SeekFrom::Start(idx.init.start)).unwrap();
     file.read_exact(&mut init_buf).unwrap();
 
-    let init_fetch_object = FetchObject {
-        group_id: 0, // Init segment is typically group 0
+    let init_fetch_object = FetchObject::Object(FetchObjectPayload {
+        group_id: 0,
         subgroup_id: 0,
-        object_id: 0, // Init segment is typically object 0
+        object_id: 0,
         publisher_priority: 128,
+        forwarding_preference: ObjectForwardingPreference::Subgroup,
         extension_headers: None,
-        object_status: None,
-        payload: Some(Bytes::from(init_buf)),
-    };
+        payload: Bytes::from(init_buf),
+    });
 
-    match init_fetch_object.serialize() {
+    match init_fetch_object.serialize(None) {
         Ok(serialized_init) => {
             // Add length prefix for the init object
             response_bytes.put_u32(serialized_init.len() as u32);
@@ -182,6 +183,7 @@ pub async fn handle_fetch_request(
             )));
         }
     }
+    let mut prev_ctx: Option<FetchObjectContext> = init_fetch_object.context();
 
     // Now serialize and add requested fragments as FetchObjects
     for frag in &idx.frags {
@@ -202,17 +204,17 @@ pub async fn handle_fetch_request(
             file.seek(SeekFrom::Start(frag.moof_start)).unwrap();
             file.read_exact(&mut frag_buf).unwrap();
 
-            let frag_fetch_object = FetchObject {
+            let frag_fetch_object = FetchObject::Object(FetchObjectPayload {
                 group_id: frag.group,
-                subgroup_id: 0, // Assuming subgroup 0 for simplicity
+                subgroup_id: 0,
                 object_id: frag.object as u64,
                 publisher_priority: 128,
+                forwarding_preference: ObjectForwardingPreference::Subgroup,
                 extension_headers: None,
-                object_status: None,
-                payload: Some(Bytes::from(frag_buf)),
-            };
+                payload: Bytes::from(frag_buf),
+            });
 
-            match frag_fetch_object.serialize() {
+            match frag_fetch_object.serialize(prev_ctx.as_ref()) {
                 Ok(serialized_frag) => {
                     // Add length prefix for each fragment object
                     response_bytes.put_u32(serialized_frag.len() as u32);
@@ -226,6 +228,7 @@ pub async fn handle_fetch_request(
                     )));
                 }
             }
+            prev_ctx = frag_fetch_object.context();
         }
     }
 

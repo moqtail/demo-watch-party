@@ -344,7 +344,7 @@ impl Mp4StreamProcessor {
         let version = ReadBytesExt::read_u8(&mut cursor)?;
         let _flags = ReadBytesExt::read_u24::<BigEndian>(&mut cursor)?;
 
-        let reference_track_id = ReadBytesExt::read_u32::<BigEndian>(&mut cursor)?;
+        let _ = ReadBytesExt::read_u32::<BigEndian>(&mut cursor)?;
         let ntp_timestamp = ReadBytesExt::read_u64::<BigEndian>(&mut cursor)?;
 
         let media_time = if version == 0 {
@@ -388,7 +388,6 @@ impl Mp4StreamProcessor {
                 .send(vec![
                     TrackEvent::Keyframe(FrameData::new(
                         self.last_track_id.to_string(),
-                        self.last_track_type,
                         self.last_moof.clone().freeze(),
                         self.keyframe_count as u64,
                         1, // Keyframe always gets object_id = 1 after reset
@@ -445,7 +444,6 @@ impl Mp4StreamProcessor {
             .await
             .send(vec![TrackEvent::Frame(FrameData::new(
                 self.last_track_id.to_string(),
-                self.last_track_type,
                 payload.freeze(),
                 self.keyframe_count as u64,
                 object_id,

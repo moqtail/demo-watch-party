@@ -116,7 +116,6 @@ function App() {
 
   const publisherSessionInitialized = useRef(false);
 
-  const subscriberOperationQueues = useRef<Record<string, Promise<void>>>({});
   const roomStateRef = useRef<RoomStateMessage | null>(null);
 
   const toggleQueue = useRef(new KeyedPromiseQueue());
@@ -462,7 +461,6 @@ function App() {
                 console.log(`Already subscribed. Refusing redundant Push.`);
                 return false;
               }
-              const canvas = remoteCanvasRefs.current[userId];
 
               if (stream) {
                 // 2. Cleanly "block" until React renders the canvas!
@@ -497,9 +495,6 @@ function App() {
               if (stream) {
                 // Mark this user as subscribed to chat so we don't open multiple readers
                 chatSubscriptionsRef.current.add(userId);
-
-                // Get the user's name for the chat UI
-                const user = roomState?.users.find(u => u.id === userId) || { name: userId };
 
                 const reader = stream.getReader();
                 let stop = false;
@@ -1396,7 +1391,7 @@ function App() {
           await startVideoPublishing(pClient, trackPath);
 
           // 2. Start capturing and encoding frames
-          videoPublisherRef.current = await startVideoPublisher(pClient, stream, trackPath)
+          videoPublisherRef.current = await startVideoPublisher(stream, trackPath)
 
           setIsCameraOn(true)
           console.debug('[App] Camera started, publishing to:', trackPath)
@@ -2014,9 +2009,6 @@ function App() {
                   onPacingRateChange={(newVal) => setSyncConfig(p => ({
                     ...p, pacingRate: newVal
                   }))}
-
-                  minDriftMs={settings.syncMinAllowedDriftMs}
-                  maxDriftMs={settings.syncMaxAllowedDriftMs}
                 />
               </div>
               <div className="header-right">
