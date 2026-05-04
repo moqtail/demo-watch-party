@@ -15,14 +15,11 @@
 use bytes::Bytes;
 // TODO: use moqtail::model::catalog::warp_catalog::Catalog instead
 use crate::catalog::Catalog;
-use crate::timeline::Timeline;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TrackType {
     Video,
     Audio,
-    Timeline,
-    Catalog,
     Other,
 }
 
@@ -31,8 +28,6 @@ impl std::fmt::Display for TrackType {
         match self {
             TrackType::Video => write!(f, "video"),
             TrackType::Audio => write!(f, "audio"),
-            TrackType::Timeline => write!(f, "timeline"),
-            TrackType::Catalog => write!(f, "catalog"),
             TrackType::Other => write!(f, "other"),
         }
     }
@@ -40,25 +35,20 @@ impl std::fmt::Display for TrackType {
 
 pub trait TrackData {
     fn track_name(&self) -> String;
-    fn track_type(&self) -> TrackType;
     fn payload(&self) -> Bytes;
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct FrameData {
     pub track_name: String,
-    pub track_type: TrackType,
     pub payload: Bytes,
     pub group_id: u64,
-    pub object_id:u64,
+    pub object_id: u64,
 }
 
 impl TrackData for FrameData {
     fn track_name(&self) -> String {
         self.track_name.clone()
-    }
-    fn track_type(&self) -> TrackType {
-        self.track_type
     }
     fn payload(&self) -> Bytes {
         self.payload.clone()
@@ -66,10 +56,9 @@ impl TrackData for FrameData {
 }
 
 impl FrameData {
-    pub fn new(track_name: String, track_type: TrackType, payload: Bytes, group_id: u64, object_id: u64) -> Self {
+    pub fn new(track_name: String, payload: Bytes, group_id: u64, object_id: u64) -> Self {
         Self {
             track_name,
-            track_type,
             payload,
             group_id,
             object_id,
@@ -81,8 +70,6 @@ impl FrameData {
 pub enum TrackEvent {
     Keyframe(FrameData),
     Frame(FrameData),
-    InitSegment(FrameData),
-    Timeline(Timeline),
     Catalog(Catalog),
     TimeEvent(TimeEvent),
 }
@@ -103,32 +90,5 @@ impl TimeEvent {
             media_time,
             keyframe_count,
         }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct RegisteredToken {
-    pub value: String,
-    pub validated: bool,
-    pub valid: bool,
-}
-
-impl RegisteredToken {
-    pub fn new(value: String) -> Self {
-        Self {
-            value,
-            validated: false,
-            valid: false,
-        }
-    }
-
-    pub fn mark_valid(&mut self) {
-        self.validated = true;
-        self.valid = true;
-    }
-
-    pub fn mark_invalid(&mut self) {
-        self.validated = true;
-        self.valid = false;
     }
 }

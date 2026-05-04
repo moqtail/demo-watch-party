@@ -13,17 +13,12 @@
 // limitations under the License.
 
 use crate::catalog::Catalog;
-use crate::models::{RegisteredToken, TrackData, TrackEvent};
+use crate::models::{TrackData, TrackEvent};
 use crate::timeline::Timeline;
-use moqtail::model::common::reason_phrase::ReasonPhrase;
 use moqtail::model::common::tuple::Tuple;
 use moqtail::model::control::client_setup::ClientSetup;
-use moqtail::model::control::constant::{self};
 use moqtail::model::control::control_message::ControlMessage;
 use moqtail::model::control::publish_namespace::PublishNamespace;
-use moqtail::model::control::request_error::RequestError;
-use moqtail::model::control::request_ok::RequestOk;
-use moqtail::model::control::subscribe::Subscribe;
 use moqtail::model::control::subscribe_ok::SubscribeOk;
 use moqtail::model::data::constant::ObjectStatus;
 use moqtail::model::data::object::Object;
@@ -45,7 +40,6 @@ use wtransport::{ClientConfig, Endpoint};
 #[derive(Clone)]
 pub(crate) struct Client {
     pub endpoint: String,
-    pub validate_cert: bool,
     control_stream_handler: Option<Arc<Mutex<ControlStreamHandler>>>,
     continue_publishing: Arc<Mutex<bool>>,
     recv: Arc<RwLock<UnboundedReceiver<Vec<TrackEvent>>>>,
@@ -60,12 +54,11 @@ pub(crate) struct Client {
 impl Client {
     pub fn new(
         endpoint: String,
-        validate_cert: bool,
+        _validate_cert: bool,
         recv: UnboundedReceiver<Vec<TrackEvent>>,
     ) -> Self {
         Client {
             endpoint,
-            validate_cert,
             control_stream_handler: None,
             continue_publishing: Arc::new(Mutex::new(true)),
             recv: Arc::new(RwLock::new(recv)),
@@ -139,7 +132,6 @@ impl Client {
         let continue_publishing = self.continue_publishing.clone();
         let subscribers = self.subscribers.clone();
         let catalog = self.catalog.clone();
-        let timeline = self.timeline.clone();
 
         tokio::spawn(async move {
             let mut recv = recv.write().await;
@@ -183,10 +175,9 @@ impl Client {
                                     tracks.push(video_track);
                                     tracks
                                 }
-                                TrackEvent::Frame(data) | TrackEvent::InitSegment(data) => {
+                                TrackEvent::Frame(data) => {
                                     vec![data.track_name().to_string()]
                                 }
-                                TrackEvent::Timeline(data) => vec![data.track_name().to_string()],
                                 TrackEvent::Catalog(cat) => {
                                     info!("Received catalog: {:?}", cat.to_string());
                                     let mut catalog = catalog.write().await;
@@ -365,7 +356,6 @@ impl Client {
 
                                 tokio::time::sleep(Duration::from_secs(1)).await;
                             }
-                            return;
                         }
 
                         if m.track_name.as_str().as_str().eq("timeline") {
@@ -427,7 +417,6 @@ impl Client {
 
                                 tokio::time::sleep(Duration::from_secs(1)).await;
                             }
-                            return;
                         }
 
                         loop {
@@ -490,18 +479,11 @@ impl Client {
 
                                     object_id = 0;
                                 }
-                                TrackEvent::Frame(frame) | TrackEvent::InitSegment(frame) => {
-                                    if matches!(event, TrackEvent::InitSegment(_)) {
-                                        info!(
-                                            "Sending init segment for track_name: {} group id: {} - object_id: {}",
-                                            m.track_name, group_id, object_id
-                                        );
-                                    } else {
-                                        debug!(
-                                            "Sending frame for track_name: {} group id: {} - object_id: {}",
-                                            m.track_name, frame.group_id, frame.object_id
-                                        );
-                                    }
+                                TrackEvent::Frame(frame) => {
+                                    debug!(
+                                        "Sending frame for track_name: {} group id: {} - object_id: {}",
+                                        m.track_name, frame.group_id, frame.object_id
+                                    );
                                     // create a new object
                                     let object = SubgroupObject {
                                         object_id: frame.object_id,
@@ -566,21 +548,6 @@ impl Client {
         let msg = SubscribeOk::new(request_id, track_alias,[].to_vec(), [].to_vec());
         control_stream_handler.send_impl(&msg).await.unwrap();
         info!("SubscribeOk message sent successfully");
-    }
-
-    async fn send_subscribe_error(&self, request_id: u64) {
-        info!("Sending SubscribeError message");
-        let control_stream_handler = self.control_stream_handler.clone().unwrap();
-        let mut control_stream_handler = control_stream_handler.lock().await;
-        info!("Control stream handler locked");
-        let msg = RequestError {
-            request_id,
-            error_code: constant::RequestErrorCode::Unauthorized,
-            retry_interval: 0u64,
-            reason_phrase: ReasonPhrase::try_new("Unauthorized".to_string()).unwrap(),
-        };
-        control_stream_handler.send_impl(&msg).await.unwrap();
-        info!("SubscribeError message sent successfully");
     }
 
     async fn send_announce_and_wait(

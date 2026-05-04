@@ -26,7 +26,6 @@ pub struct InitRange {
 #[derive(Debug)]
 pub struct Frag {
     pub track_id: u32,
-    pub tfdt: u64,
     pub group: u64,
     pub object: u32,
     pub moof_start: u64,
@@ -37,8 +36,6 @@ pub struct Frag {
 #[derive(Debug)]
 pub struct Mp4Index {
     pub init: InitRange,
-    pub timescale: HashMap<u32, u32>,
-    pub delay: HashMap<u32, u64>,
     pub frags: Vec<Frag>,
 }
 
@@ -115,7 +112,6 @@ pub fn build_index(path: &str) -> Result<Mp4Index, Box<dyn std::error::Error>> {
 
                         frags.push(Frag {
                             track_id,
-                            tfdt: tfdt.base_media_decode_time,
                             group,
                             object,
                             moof_start,
@@ -138,8 +134,6 @@ pub fn build_index(path: &str) -> Result<Mp4Index, Box<dyn std::error::Error>> {
             start: ftyp_start,
             end: moov_start + moov_size,
         },
-        timescale,
-        delay,
         frags,
     })
 }

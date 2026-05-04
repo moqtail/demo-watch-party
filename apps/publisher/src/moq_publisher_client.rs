@@ -16,7 +16,6 @@ use crate::indexer;
 use bytes::Bytes;
 use dotenv::dotenv;
 use moqtail::model::control::client_setup::ClientSetup;
-use moqtail::model::control::constant;
 use moqtail::model::control::control_message::ControlMessage;
 use moqtail::model::control::publish_namespace::PublishNamespace;
 use moqtail::model::control::subscribe_ok::SubscribeOk;
@@ -39,7 +38,6 @@ pub async fn run_moq_publisher(
 ) -> Result<(), anyhow::Error> {
     dotenv().ok(); // Load the .env file
     let endpoint = env::var("RELAY_URL").expect("RELAY_URL must be set in .env");
-    let validate_cert = true;
     let c = ClientConfig::builder().with_bind_default();
     let config = c.with_native_certs().build();
     let connection = Arc::new(
@@ -51,7 +49,7 @@ pub async fn run_moq_publisher(
     );
     let (send_stream, recv_stream) = connection.open_bi().await.unwrap().await.unwrap();
     let mut control_stream_handler = ControlStreamHandler::new(send_stream, recv_stream);
-    let client_setup = ClientSetup::new([constant::DRAFT_14].to_vec(), [].to_vec());
+    let client_setup = ClientSetup::new([].to_vec());
     match control_stream_handler.send_impl(&client_setup).await {
         Ok(_) => info!("Client setup sent successfully"),
         Err(e) => error!("Failed to send client setup: {:?}", e),
@@ -68,18 +66,6 @@ pub async fn run_moq_publisher(
         }
     };
     info!("Received server setup: {:?}", server_setup);
-    if server_setup.selected_version != constant::DRAFT_14 {
-        error!(
-            "Server setup version mismatch: expected {:0X}, got {}",
-            constant::DRAFT_14,
-            server_setup.selected_version
-        );
-        return Err(anyhow::anyhow!(
-            "Server setup version mismatch: expected {:0X}, got {}",
-            constant::DRAFT_14,
-            server_setup.selected_version
-        ));
-    }
     // Announce namespace (only the namespace prefix, not the track name)
     let my_namespace = Tuple::from_utf8_path("moqtail-watch-party-on-demand");
     let request_id = 0;
@@ -87,7 +73,7 @@ pub async fn run_moq_publisher(
     control_stream_handler.send_impl(&announce).await.unwrap();
     let announce_ok = control_stream_handler.next_message().await;
     match announce_ok {
-        Ok(ControlMessage::PublishNamespaceOk(_)) => {
+        Ok(ControlMessage::RequestOk(_)) => {
             info!("Received announce ok message");
         }
         Ok(_) => {
@@ -115,15 +101,13 @@ pub async fn run_moq_publisher(
 
                 // choose a track alias for publishing; 1 is fine for a single published track
                 let track_alias: u64 = 1;
-                let expires: u64 = 0;
 
                 // send SubscribeOk back to relay so it can map alias -> full track name
-                let subscribe_ok = SubscribeOk::new_ascending_with_content(
+                let subscribe_ok = SubscribeOk::new(
                     sub.request_id,
                     track_alias,
-                    expires,
-                    None,
-                    None,
+                    [].to_vec(),
+                    [].to_vec(),
                 );
 
                 if let Err(e) = control_stream_handler.send_impl(&subscribe_ok).await {
@@ -204,7 +188,7 @@ pub async fn run_moq_publisher(
                                                 track_alias,
                                                 0,
                                                 0,
-                                                publisher_priority,
+                                                Some(publisher_priority),
                                                 true, // if false then extension headers must be set to None
                                                 true,
                                             );
@@ -232,7 +216,7 @@ pub async fn run_moq_publisher(
                                                         track_alias,
                                                         0,
                                                         Some(0),
-                                                        publisher_priority,
+                                                        Some(publisher_priority),
                                                     ) {
                                                         Ok(o) => o,
                                                         Err(e) => {
@@ -302,7 +286,7 @@ pub async fn run_moq_publisher(
                             per_track
                                 .entry(frag.track_id)
                                 .or_default()
-                                .push(frag.clone());
+                                .push(*frag);
                         }
 
                         for (track_id, track_frags) in per_track.into_iter() {
@@ -340,7 +324,7 @@ pub async fn run_moq_publisher(
                                 track_alias,
                                 group_id,
                                 subgroup_id,
-                                publisher_priority,
+                                Some(publisher_priority),
                                 true,
                                 true,
                             );
@@ -390,7 +374,7 @@ pub async fn run_moq_publisher(
                                     track_alias,
                                     group_id,
                                     Some(subgroup_id),
-                                    publisher_priority,
+                                    Some(publisher_priority),
                                 ) {
                                     Ok(o) => o,
                                     Err(e) => {

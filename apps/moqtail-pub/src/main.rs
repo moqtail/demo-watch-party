@@ -18,7 +18,6 @@ mod models;
 mod mp4_processor;
 mod tcp_listener;
 mod timeline;
-mod timeline_producer;
 use anyhow::Result;
 use clap::Parser;
 use client::Client;
@@ -27,12 +26,9 @@ use mp4_processor::Mp4StreamProcessor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use std::{env, os::unix::thread};
 use tokio::sync::Mutex;
 use tokio::task;
-use tracing::{error, info};
-
-use crate::timeline_producer::TimelineProducer;
+use tracing::info;
 
 /// MOQTAIL Publisher - Processes MP4 stream from ffmpeg and publishes via MOQ Transport
 #[derive(Parser, Debug, Clone)]
@@ -79,14 +75,14 @@ async fn main() -> Result<()> {
 
     let client_args = args.clone(); // Clone args for the client task
     
-    let client_task = task::spawn(async move {
+    let _client_task = task::spawn(async move {
         info!("args: {:?}", client_args);
         let mut client = Client::new(client_args.url.clone(), true, rx);
         client.run().await.unwrap();
     });
 
     // Start the TCP listener in a separate thread
-    let tcp_listener_task = task::spawn(async move {
+    let _tcp_listener_task = task::spawn(async move {
         if let Err(e) = tcp_listener::start_listener().await {
             eprintln!("TCP listener error: {}", e);
         }
@@ -102,7 +98,7 @@ async fn main() -> Result<()> {
     // });
 
     let the_sender = tx.clone();
-    let mp4_processor_task = task::spawn(async move {
+    let _mp4_processor_task = task::spawn(async move {
         let mut processor = Mp4StreamProcessor::new(the_sender);
         match args.input_source.as_str() {
             "stdin" => {
