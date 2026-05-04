@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import SyncPlayPipeline from "../assets/syncplay-pipeline.svg?react";
+import WatchPartyPipeline from "../assets/watchparty-pipeline.svg?react";
 import MOQtail from "../assets/moqtail-notext.svg";
 import "./Arch.css";
 
@@ -25,10 +25,10 @@ function Arch() {
       className="moqtail-bg z-10 container mx-auto flex h-full w-full flex-col items-center justify-center pt-8 max-lg:px-4"
     >
       <h1 className="text-center text-2xl font-bold! text-black! md:text-4xl">
-        SyncPlay: Synchronized VoD with MOQ
+        MOQ-n-Roll: Live Sports Watch Parties
       </h1>
       <div className="w-full max-w-5xl overflow-x-auto z-10">
-        <SyncPlayPipeline className="h-auto w-full min-w-[800px]" />
+        <WatchPartyPipeline className="h-auto w-full min-w-[800px]" />
       </div>
       <div className="pointer-events-none absolute top-0 left-0 h-full w-full overflow-hidden">
         <div className="container mx-auto origin-top-left scale-125">
