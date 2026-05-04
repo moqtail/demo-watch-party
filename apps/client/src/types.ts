@@ -184,6 +184,7 @@ export interface AppSettings {
   relayUrl: string;
   videoEncoderConfig: VideoEncoderConfig;
   audioEncoderConfig: AudioEncoderConfig;
+  earlyDiscardPolicy?: { subgroupReceiveTimeout: number };
 }
 
 // ============ PARTICIPANT / WEBCAM TYPES ============

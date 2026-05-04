@@ -40,6 +40,7 @@ import {
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
 
+
 let moqClient: MOQtailClient | null = null;
 
 const activeSubscriptionIds = new Set<bigint>();
@@ -133,12 +134,11 @@ async function getMOQClient(): Promise<MOQtailClient> {
         }
       });
 
-      // If you want to set an early discard policy, you can do it 
-      // here before any fetch/subscribe calls
-      // The following is an example that discards subgroups
-      // that are not received within 1 second starting
-      // from the first received object in that subgroup
-      // moqClient.setEarlyDiscardPolicy( { subgroupReceiveTimeout: 1000 } );
+      const earlyDiscardConfig = window.appSettings.earlyDiscardPolicy;
+      if (earlyDiscardConfig) {
+        moqClient.setEarlyDiscardPolicy(earlyDiscardConfig);
+        console.log('[moq-api] Early discard policy applied:', earlyDiscardConfig);
+      }
 
       //console.log('[moq-api] Connected to MOQ relay successfully');
     } catch (error) {
@@ -1080,6 +1080,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', () => {
     disconnectMOQ().catch((e) => console.error('[moq-api] error in disconnectMOQ', e));
   });
+
 }
 
 export const decodeVideoStream = (

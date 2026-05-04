@@ -23,6 +23,7 @@ window.appSettings = {
     framerate: 25,
     latencyMode: "realtime",
   },
+  earlyDiscardPolicy: { subgroupReceiveTimeout: 2000 },
   // Microphone audio encoder config
   audioEncoderConfig: {
     codec: "opus",
