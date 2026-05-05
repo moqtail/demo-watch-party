@@ -30,6 +30,7 @@ use std::env;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 use tracing::{error, info};
+use wtransport::endpoint::ConnectOptions;
 use wtransport::{ClientConfig, Endpoint};
 
 pub async fn run_moq_publisher(
@@ -40,10 +41,13 @@ pub async fn run_moq_publisher(
     let endpoint = env::var("RELAY_URL").expect("RELAY_URL must be set in .env");
     let c = ClientConfig::builder().with_bind_default();
     let config = c.with_native_certs().build();
+    let options = ConnectOptions::builder(endpoint.as_str())
+        .add_header("wt-available-protocols", "\"moqt-16\"")
+        .build();
     let connection = Arc::new(
         Endpoint::client(config)
             .unwrap()
-            .connect(endpoint)
+            .connect(options)
             .await
             .unwrap(),
     );
