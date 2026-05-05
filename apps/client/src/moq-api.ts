@@ -36,6 +36,7 @@ import {
   ReasonPhrase,
   RequestError,
   RequestErrorCode,
+  type SubscribeOptions,
 } from 'moqtail';
 
 const MOQ_RELAY_URL = window.appSettings.relayUrl;
@@ -133,12 +134,6 @@ async function getMOQClient(): Promise<MOQtailClient> {
           onSessionTerminated: (reason?: unknown) => console.warn('[moq-api] MOQ session terminated:', reason)
         }
       });
-
-      const earlyDiscardConfig = window.appSettings.earlyDiscardPolicy;
-      if (earlyDiscardConfig) {
-        moqClient.setEarlyDiscardPolicy(earlyDiscardConfig);
-        console.log('[moq-api] Early discard policy applied:', earlyDiscardConfig);
-      }
 
       //console.log('[moq-api] Connected to MOQ relay successfully');
     } catch (error) {
@@ -491,17 +486,22 @@ client.onPeerPublishDone = async (msg) => {
   };
 };
 
-export const subscribeToTrack = async (fullTrackName: FullTrackName, callback: ((data: Uint8Array<ArrayBufferLike>) => void) | undefined = undefined): Promise<void> => {
+export const subscribeToTrack = async (fullTrackName: FullTrackName, subgroupReceiveTimeout: number | undefined = undefined, callback: ((data: Uint8Array<ArrayBufferLike>) => void) | undefined = undefined): Promise<void> => {
   console.log('[moq-api] Subscribing to demo track:', fullTrackName);
   const client = await getMOQClient();
   try {
-    const res = await client.subscribe({
+    const subscribeOptions: SubscribeOptions = {
       fullTrackName,
       priority: 1,
       groupOrder: GroupOrder.Original,
       forward: callback !== undefined,
-      filterType: FilterType.NextGroupStart,
-    });
+      filterType: FilterType.NextGroupStart
+    };
+
+    if (subgroupReceiveTimeout !== undefined) {
+      subscribeOptions.earlyDiscardPolicy = { subgroupReceiveTimeout };
+    }
+    const res = await client.subscribe(subscribeOptions);
 
     if (res instanceof RequestError) {
       console.error('[moq-api] Subscribe refused:', JSON.stringify(res.errorCode));

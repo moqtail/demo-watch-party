@@ -12,7 +12,7 @@
   "dependencies": {
     "@vitejs/plugin-react": "^5.1.1",
     "heap-js": "^2.6.0",
-    "moqtail": "0.10.1",
+    "moqtail": "0.11.0",
     "mp4box": "^2.1.1",
     "lucide-react": "^0.468.0",
     "react": "^19.1.1",

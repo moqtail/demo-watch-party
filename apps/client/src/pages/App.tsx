@@ -651,7 +651,7 @@ function App() {
           console.debug('[moq-api] Subscribing to demo track. Namespace:', namespaceStr, 'Track:', trackNameStr);
           const namespace = Tuple.fromUtf8Path(namespaceStr);
           const fullTrackName = FullTrackName.tryNew(namespace, trackNameStr);
-          await subscribeToTrack(fullTrackName)
+          await subscribeToTrack(fullTrackName, window.appSettings.earlyDiscardPolicy?.subgroupReceiveTimeout)
           setRelaySubscribed(true)
           hasAutoSubscribedRef.current = true
         } catch (err) {
@@ -1600,7 +1600,7 @@ function App() {
                 const initData = getLiveTrackInitData();
                 enqueueAppend(initData);
 
-                await subscribeToTrack(fullTrackName, (payload) => {
+                await subscribeToTrack(fullTrackName, window.appSettings.earlyDiscardPolicy?.subgroupReceiveTimeout, (payload) => {
                   enqueueAppend(payload);
                   if (sb.buffered.length > 0) {
                     const diff = sb.buffered.end(sb.buffered.length - 1) - sb.buffered.start(sb.buffered.length - 1);
@@ -1618,7 +1618,7 @@ function App() {
                   fullTrackName.namespace,
                   'audio'
                 );
-                await subscribeToTrack(audioTrackName, (payload) => {
+                await subscribeToTrack(audioTrackName, undefined, (payload) => {
                   enqueueAppend(payload);
                 });
               })();
