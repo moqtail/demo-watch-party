@@ -1,6 +1,6 @@
 # Watch Party: Co-Viewing with Dual-Mode MOQ Transport
 
-WatchParty uses the MOQT protocol to enable **synchronized (time-aligned) video-on-demand (VoD) playback** across geographically dispersed users and let users use video conferencing.
+WatchParty uses the MOQT protocol to enable **synchronized (time-aligned) watch parties** across distributed users, enabling both **video-on-demand (VoD) and live playback** with integrated video conferencing.
 
 ---
 ## Online Demo
