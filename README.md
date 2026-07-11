@@ -1,10 +1,10 @@
 # WatchParty: Synchronized VoD and Video Conferencing with MOQT
 
-WatchParth uses the MOQT protocol to enable **synchronized (time-aligned) video-on-demand (VoD) playback** across geographically dispersed users and let users use video conferencing.
+WatchParty uses the MOQT protocol to enable **synchronized (time-aligned) video-on-demand (VoD) playback** across geographically dispersed users and let users use video conferencing.
 
 ---
 ## Online Demo
-TBD
+Available at [https://watch-party.moqtail.dev](https://watch-party.moqtail.dev)
 
 ## Research Paper
 Under review, to be posted soon.
