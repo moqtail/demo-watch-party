@@ -7,8 +7,8 @@ WatchParty uses the MOQT protocol to enable **synchronized (time-aligned) video-
 Available at [https://watch-party.moqtail.dev](https://watch-party.moqtail.dev)
 
 ## Research Papers
-* **[Scaling The Cheer: Co-Viewing with Dual-Mode MOQ Transport](https://dl.acm.org/doi/10.1145/3793853.3798198)
-* **[MOQ-n-Roll: Live Sports Watch Parties](https://dl.acm.org/doi/10.1145/3789239.3793290)
+* [Scaling The Cheer: Co-Viewing with Dual-Mode MOQ Transport](https://dl.acm.org/doi/10.1145/3793853.3798198)
+* [MOQ-n-Roll: Live Sports Watch Parties](https://dl.acm.org/doi/10.1145/3789239.3793290)
 
 ## Run Locally
 ### Prerequisites
