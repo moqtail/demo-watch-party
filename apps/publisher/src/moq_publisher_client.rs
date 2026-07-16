@@ -24,6 +24,7 @@ use moqtail::model::data::subgroup_header::SubgroupHeader;
 use moqtail::model::{
     common::tuple::Tuple, data::object::Object, data::subgroup_object::SubgroupObject,
 };
+use moqtail::transport::connection::{TransportRecvStream, TransportSendStream};
 use moqtail::transport::control_stream_handler::ControlStreamHandler;
 use moqtail::transport::data_stream_handler::{HeaderInfo, SendDataStream};
 use std::env;
@@ -52,7 +53,10 @@ pub async fn run_moq_publisher(
             .unwrap(),
     );
     let (send_stream, recv_stream) = connection.open_bi().await.unwrap().await.unwrap();
-    let mut control_stream_handler = ControlStreamHandler::new(send_stream, recv_stream);
+    let mut control_stream_handler = ControlStreamHandler::new(
+        TransportSendStream::WebTransport(send_stream),
+        TransportRecvStream::WebTransport(recv_stream),
+    );
     let client_setup = ClientSetup::new([].to_vec());
     match control_stream_handler.send_impl(&client_setup).await {
         Ok(_) => info!("Client setup sent successfully"),
@@ -183,8 +187,9 @@ pub async fn run_moq_publisher(
                                             e
                                         ),
                                         Ok(send_stream) => {
-                                            let send_stream =
-                                                Arc::new(tokio::sync::Mutex::new(send_stream));
+                                            let send_stream = Arc::new(tokio::sync::Mutex::new(
+                                                TransportSendStream::WebTransport(send_stream),
+                                            ));
 
                                             // For the init segment we will publish it as group 0 object 0
                                             // Use explicit subgroup id 0 so receivers know this is the init object
@@ -320,7 +325,9 @@ pub async fn run_moq_publisher(
                                 continue;
                             }
                             let send_stream = open_res.unwrap();
-                            let send_stream = Arc::new(tokio::sync::Mutex::new(send_stream));
+                            let send_stream = Arc::new(tokio::sync::Mutex::new(
+                                TransportSendStream::WebTransport(send_stream),
+                            ));
 
                             let subgroup_id: u64 = 1;
 
