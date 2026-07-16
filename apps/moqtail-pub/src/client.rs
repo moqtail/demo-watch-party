@@ -24,6 +24,7 @@ use moqtail::model::data::constant::ObjectStatus;
 use moqtail::model::data::object::Object;
 use moqtail::model::data::subgroup_header::SubgroupHeader;
 use moqtail::model::data::subgroup_object::SubgroupObject;
+use moqtail::transport::connection::{TransportRecvStream, TransportSendStream};
 use moqtail::transport::control_stream_handler::ControlStreamHandler;
 use moqtail::transport::data_stream_handler::{HeaderInfo, SendDataStream};
 use wtransport::endpoint::ConnectOptions;
@@ -97,7 +98,10 @@ impl Client {
 
         let (send_stream, recv_stream) = connection.open_bi().await.unwrap().await.unwrap();
 
-        let mut control_stream_handler = ControlStreamHandler::new(send_stream, recv_stream);
+        let mut control_stream_handler = ControlStreamHandler::new(
+            TransportSendStream::WebTransport(send_stream),
+            TransportRecvStream::WebTransport(recv_stream),
+        );
 
         let client_setup = ClientSetup::new([].to_vec());
 
@@ -319,7 +323,9 @@ impl Client {
                                     header: sub_header,
                                     /*subscribe_request: *m.clone(),*/
                                 };
-                                let stream = Arc::new(Mutex::new(stream));
+                                let stream = Arc::new(Mutex::new(
+                                    TransportSendStream::WebTransport(stream),
+                                ));
                                 stream_handler = Some(
                                     SendDataStream::new(stream.clone(), header_info)
                                         .await
@@ -380,7 +386,9 @@ impl Client {
                                     header: sub_header,
                                     /*subscribe_request: *m.clone(),*/
                                 };
-                                let stream = Arc::new(Mutex::new(stream));
+                                let stream = Arc::new(Mutex::new(
+                                    TransportSendStream::WebTransport(stream),
+                                ));
                                 stream_handler = Some(
                                     SendDataStream::new(stream.clone(), header_info)
                                         .await
@@ -470,7 +478,9 @@ impl Client {
                                         header: sub_header,
                                         /*subscribe_request: *m.clone(),*/
                                     };
-                                    let stream = Arc::new(Mutex::new(stream));
+                                    let stream = Arc::new(Mutex::new(
+                                        TransportSendStream::WebTransport(stream),
+                                    ));
                                     stream_handler = Some(
                                         SendDataStream::new(stream.clone(), header_info)
                                             .await
