@@ -298,9 +298,10 @@ export const requestInitWithMOQ = async (fullTrackName: FullTrackName): Promise<
   console.log('[moq-api] Requesting MOQ init segment for', fullTrackName);
   try {
     const initStart = new Location(0n, 0n);
-    const initEnd = new Location(0n, 0n);
+    // End is exclusive; object 0 is the init segment, so end at (0, 1) to include it
+    const initEnd = new Location(0n, 1n);
 
-    //console.log('[moq-api] Requesting MOQ init segment (0:0 -> 0:0)');
+    //console.log('[moq-api] Requesting MOQ init segment (0:0 -> 0:1)');
     return await fetchRangeBytesWithMOQ(fullTrackName, initStart, initEnd);
   } catch (error) {
     //console.error('[moq-api] MOQ init fetch error:', error);
