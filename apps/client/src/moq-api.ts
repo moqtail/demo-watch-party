@@ -45,72 +45,23 @@ let moqClient: MOQtailClient | null = null;
 
 const activeSubscriptionIds = new Set<bigint>();
 
-// Global datagram reader - shared across all audio subscriptions
-let globalDatagramReader: ReadableStreamDefaultReader<MoqtObject> | null = null;
-let globalDatagramReaderRunning = false;
-
 const inboundTrackMap = new Map();
 
-// Handler registry: trackName -> handler function
+// Handler type for per-track datagram delivery.
 type DatagramHandler = (moqtObject: MoqtObject) => void;
-const datagramHandlers = new Map<string, DatagramHandler>();
 
-async function ensureGlobalDatagramReader(client: MOQtailClient): Promise<void> {
-  if (globalDatagramReaderRunning) return;
-
-  // Start datagram reception if not already
-  await client.startDatagrams();
-
-
-
-  globalDatagramReader = client.receivedDatagramObjects.getReader();
-  globalDatagramReaderRunning = true;
-
-  console.log('[moq-api] Global datagram reader started');
-
-  // Start reading loop
-  (async () => {
-    try {
-      while (globalDatagramReaderRunning) {
-        const { done, value: moqtObject } = await globalDatagramReader!.read();
-        if (done) break;
-
-        if (!moqtObject || !moqtObject.payload) continue;
-
-        // Route to appropriate handler based on track name
-        const trackName = moqtObject.fullTrackName?.toString() || '';
-
-        // Try exact match first
-        let handler = datagramHandlers.get(trackName);
-
-        // If no exact match, try partial match (track might have different format)
-        if (!handler) {
-          for (const [registeredTrack, h] of datagramHandlers) {
-            if (trackName.includes(registeredTrack) || registeredTrack.includes(trackName)) {
-              handler = h;
-              break;
-            }
-          }
-        }
-
-        if (handler) {
-          handler(moqtObject);
-        } else if (datagramHandlers.size > 0) {
-          // If we have handlers but no match, send to first handler (single audio case)
-          const firstHandler = datagramHandlers.values().next().value;
-          if (firstHandler) firstHandler(moqtObject);
-        }
-      }
-    } catch (err) {
-      if (globalDatagramReaderRunning) {
-        console.error('[moq-api] Global datagram reader error:', err);
-      }
-    } finally {
-      globalDatagramReaderRunning = false;
-      globalDatagramReader = null;
-      console.log('[moq-api] Global datagram reader stopped');
-    }
-  })();
+// Datagrams are routed by the moqtail client per track ALIAS (see
+// client.subscribeToTrackDatagrams). We do NOT route by track name: received
+// datagrams don't reliably reconstruct the same name string used at
+// subscription time, which previously forced a fuzzy "first matching handler"
+// fallback that leaked a user's own audio (and cross-wired peers) into the
+// wrong decoder. Alias routing is exact per track, so self-audio — which we
+// never register a handler for — is simply never delivered here.
+let datagramsStarted = false;
+async function ensureDatagramsStarted(client: MOQtailClient): Promise<void> {
+  if (datagramsStarted) return;
+  await client.startDatagrams(); // idempotent
+  datagramsStarted = true;
 }
 
 async function getMOQClient(): Promise<MOQtailClient> {
@@ -381,7 +332,7 @@ export const unsubscribeAll = async (): Promise<void> => {
 
 export const watchRoomNamespace = async (
   roomId: string,
-  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string, stream?: ReadableStream<MoqtObject>) => boolean,
+  onTrackDiscovered: (userId: string, trackType: 'video' | 'audio' | 'text', trackNameStr: string, stream?: ReadableStream<MoqtObject>, trackAlias?: bigint) => boolean,
   onTrackEnded: (userId: string, trackType: 'video' | 'audio' | 'text') => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
@@ -412,7 +363,7 @@ export const watchRoomNamespace = async (
       const trackType = parts[3] as 'video' | 'audio' | 'text';
 
       console.log(`[moq-api] Discovered track via Publish: ${cleanPath}`);
-      const shouldAccept = onTrackDiscovered(userId, trackType, cleanPath, stream);
+      const shouldAccept = onTrackDiscovered(userId, trackType, cleanPath, stream, msg.trackAlias);
       
       if (!shouldAccept) {
         console.log(`[moq-api] Rejecting pushed track (Local/Ignored): ${cleanPath}`);
@@ -906,14 +857,11 @@ export const subscribeToAudioDatagrams = async (
     }, [payloadCopy.buffer]);
   };
 
-  try {
-    // Register handler FIRST (before subscribe) so we don't miss any datagrams
-    datagramHandlers.set(trackNameStr, handler);
-    console.log(`[moq-api] Registered datagram handler for: ${trackNameStr}`);
-    console.log(`[moq-api] Active handlers: ${Array.from(datagramHandlers.keys()).join(', ')}`);
+  let removeDatagramHandler: (() => void) | undefined;
 
-    // Ensure global datagram reader is running
-    await ensureGlobalDatagramReader(client);
+  try {
+    // Make sure datagram reception is active before we subscribe.
+    await ensureDatagramsStarted(client);
 
     // Subscribe to the audio track (tells relay we want this track)
     const res = await client.subscribe({
@@ -925,20 +873,28 @@ export const subscribeToAudioDatagrams = async (
     });
 
     if (res instanceof RequestError) {
-      datagramHandlers.delete(trackNameStr);
       throw new Error(`Audio Subscribe refused: ${res.errorCode} - ${res.reasonPhrase.phrase}`);
     }
 
     subscriptionRequestId = res.requestId;
     activeSubscriptionIds.add(subscriptionRequestId);
-    console.log(`[moq-api] Audio subscription active, requestId: ${subscriptionRequestId}`);
+
+    // Route datagrams for THIS track by its negotiated alias. Exact per-track
+    // routing — no name matching, no fallback — so we only ever receive this
+    // peer's audio.
+    const trackAlias = client.subscriptionAliasMap.get(subscriptionRequestId);
+    if (trackAlias === undefined) {
+      throw new Error(`No track alias resolved for audio subscription ${subscriptionRequestId}`);
+    }
+    removeDatagramHandler = client.subscribeToTrackDatagrams(trackAlias, handler);
+    console.log(`[moq-api] Audio subscription active, requestId: ${subscriptionRequestId}, alias: ${trackAlias}`);
 
     // Return cleanup function
     return () => {
       console.log(`[moq-api] Cleaning up audio subscription for: ${trackNameStr}`);
 
-      // Remove handler first
-      datagramHandlers.delete(trackNameStr);
+      // Remove datagram handler first
+      if (removeDatagramHandler) removeDatagramHandler();
 
       // Cleanup audio resources
       pcmPlayerNode.disconnect();
@@ -957,7 +913,7 @@ export const subscribeToAudioDatagrams = async (
 
   } catch (e) {
     console.error('[moq-api] Audio datagram subscribe failed:', e);
-    datagramHandlers.delete(trackNameStr);
+    if (removeDatagramHandler) removeDatagramHandler();
     worker.terminate();
     if (audioContext.state !== 'closed') audioContext.close();
     throw e;
@@ -966,11 +922,12 @@ export const subscribeToAudioDatagrams = async (
 
 export const acceptAudioPublishDatagrams = async (
   trackNameStr: string,
+  trackAlias: bigint,
   onTelemetry?: (data: TelemetryData) => void
 ): Promise<() => void> => {
   const client = await getMOQClient();
 
-  console.log('[moq-api] Accepting Audio Datagrams locally (No Subscribe):', trackNameStr);
+  console.log('[moq-api] Accepting Audio Datagrams for alias', trackAlias, ':', trackNameStr);
 
   // Initialize worker for audio-only mode
   const worker = new DecoderWorker();
@@ -1038,13 +995,17 @@ export const acceptAudioPublishDatagrams = async (
     }, [payloadCopy.buffer]);
   };
 
-  try {
-    datagramHandlers.set(trackNameStr, handler);
+  let removeDatagramHandler: (() => void) | undefined;
 
-    await ensureGlobalDatagramReader(client);
+  try {
+    await ensureDatagramsStarted(client);
+
+    // Route by the accepted publish's track alias — exact per-track delivery.
+    removeDatagramHandler = client.subscribeToTrackDatagrams(trackAlias, handler);
+
     return () => {
-      console.log(`[moq-api] Cleaning up audio datagram handler for: ${trackNameStr}`);
-      datagramHandlers.delete(trackNameStr);
+      console.log(`[moq-api] Cleaning up audio datagram handler for: ${trackNameStr} (alias ${trackAlias})`);
+      if (removeDatagramHandler) removeDatagramHandler();
       pcmPlayerNode.disconnect();
       worker.terminate();
       if (audioContext.state !== 'closed') audioContext.close();
@@ -1052,7 +1013,7 @@ export const acceptAudioPublishDatagrams = async (
 
   } catch (e) {
     console.error('[moq-api] Audio datagram setup failed:', e);
-    datagramHandlers.delete(trackNameStr);
+    if (removeDatagramHandler) removeDatagramHandler();
     worker.terminate();
     if (audioContext.state !== 'closed') audioContext.close();
     throw e;
