@@ -427,7 +427,7 @@ function App() {
       try {
         cleanupNamespaceWatcher = await watchRoomNamespace(
           roomState.roomId,
-          (userId, trackType, trackNameStr, stream) => {
+          (userId, trackType, trackNameStr, stream, trackAlias) => {
             if (userId === roomState?.userId) return false; // Ignore our own tracks
 
             if (trackType === 'video') {
@@ -529,6 +529,11 @@ function App() {
             }
 
             if (trackType === 'audio') {
+              if (trackAlias === undefined) {
+                console.warn(`[App] No track alias for audio push from ${userId}; skipping`);
+                return false;
+              }
+
               if (audioSubscriptionCleanupsRef.current[userId]) {
                 audioSubscriptionCleanupsRef.current[userId]();
                 delete audioSubscriptionCleanupsRef.current[userId];
@@ -538,7 +543,7 @@ function App() {
 
               const onAudioTelemetry = createAudioTelemetryCallback(userId);
 
-              acceptAudioPublishDatagrams(trackNameStr, onAudioTelemetry)
+              acceptAudioPublishDatagrams(trackNameStr, trackAlias, onAudioTelemetry)
                 .then(cleanup => {
                   audioSubscriptionCleanupsRef.current[userId] = cleanup;
                   console.debug(`[App] Local Audio datagrams hooked up for ${userId}`);
