@@ -1688,7 +1688,7 @@ function App() {
                         targetGroup,
                         0,
                         endGroup,
-                        0,
+                        settings.objectsPerGroup,
                         (payload) => {
                           enqueueAppend(payload);
                         },
@@ -1799,7 +1799,7 @@ function App() {
           startGroupId: startGroup,
           startObjectId: 0,
           endGroupId: endGroup,
-          endObjectId: 0,
+          endObjectId: settings.objectsPerGroup,
         })
         enqueueAppend(fragmentData)
         markGroupsBuffered(startGroup, endGroup)
