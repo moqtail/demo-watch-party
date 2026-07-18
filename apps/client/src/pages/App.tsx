@@ -664,10 +664,9 @@ function App() {
 
   // Update URL when page changes
   useEffect(() => {
-    if (currentPage === 'lobby') {
-      window.history.pushState({}, '', '/')
-    } else if (currentPage === 'room' && currentRoomId) {
-      window.history.pushState({}, '', `/${currentRoomId}`)
+    const targetPath = currentPage === 'lobby' ? '/' : (currentRoomId ? `/${currentRoomId}` : null)
+    if (targetPath && window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath)
     }
   }, [currentPage, currentRoomId])
 
@@ -676,6 +675,13 @@ function App() {
     const handlePopState = () => {
       const path = window.location.pathname
       if (path === '/' || path === '') {
+        // User navigated away from a room via the back button — properly leave
+        // the room on the server so the leader slot is released and a successor
+        // is promoted if needed.  Use roomStateRef (always current) instead of
+        // currentRoomId which is stale inside this []-dependency closure.
+        if (roomStateRef.current && cleanupRoomRef.current) {
+          cleanupRoomRef.current()
+        }
         setCurrentPage('lobby')
         setCurrentRoomId(null)
       } else {
@@ -1195,7 +1201,11 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncService, relaySubscribed, serverConfig])
 
-  const handleLeaveRoom = useCallback(async () => {
+  // Core room-cleanup logic shared by the disconnect button and the
+  // browser-back-button (popstate) handler.  When called from popstate
+  // the caller handles navigation; when called from the disconnect button
+  // the caller (handleLeaveRoom) handles navigation.
+  const cleanupRoom = useCallback(async () => {
     // Stop streaming first
     streamingRef.current = false
 
@@ -1267,10 +1277,6 @@ function App() {
     setIsWsConnected(false) // <--- Reset WebSocket connection state
     setMainTrackName(null) // <--- Clear the main track name
 
-    // Navigate back to lobby immediately (before reconnect)
-    setCurrentPage('lobby')
-    setCurrentRoomId(null)
-
     // Disconnect and reconnect to properly leave the room on the server
     // disconnect() will close the WebSocket, which triggers the server's disconnect handler
     // This removes the user from the room and broadcasts the update
@@ -1291,6 +1297,17 @@ function App() {
       }, 200)
     }
   }, [videoUrl, syncService, handleRequestConfig, handleRequestRooms])
+
+  // Ref to access the latest cleanup-room handler inside the popstate listener
+  const cleanupRoomRef = useRef(cleanupRoom)
+  useEffect(() => { cleanupRoomRef.current = cleanupRoom }, [cleanupRoom])
+
+  const handleLeaveRoom = useCallback(async () => {
+    await cleanupRoom()
+    // Navigate back to lobby after cleanup
+    setCurrentPage('lobby')
+    setCurrentRoomId(null)
+  }, [cleanupRoom])
 
   const handleToggleIndependentMode = useCallback(() => {
     if (userRole !== 'follower') return
