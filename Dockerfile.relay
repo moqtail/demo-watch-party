@@ -1,0 +1,24 @@
+FROM rust:alpine3.21 AS builder
+
+RUN apk add --no-cache git musl-dev
+
+WORKDIR /moqtail
+
+RUN git init . && \
+    git remote add origin https://github.com/moqtail/moqtail.git && \
+    git fetch --depth 1 origin fbdbc752fdf6c83b976539cc904bed476236d49c && \
+    git checkout --detach FETCH_HEAD
+
+RUN cargo install --path apps/relay
+
+FROM alpine:3.21
+
+RUN apk add --no-cache ca-certificates
+
+RUN mkdir -p /etc/relay/cert
+
+COPY --from=builder /usr/local/cargo/bin/relay /usr/local/bin/relay
+
+EXPOSE 4433/udp
+
+ENTRYPOINT ["relay", "--host", "0.0.0.0", "--cert-file", "/etc/relay/cert/cert.pem", "--key-file", "/etc/relay/cert/key.pem"]

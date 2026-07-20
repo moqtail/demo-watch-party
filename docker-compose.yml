@@ -1,0 +1,76 @@
+services:
+  relay:
+    build:
+      context: .
+      dockerfile: Dockerfile.relay
+    ports:
+      - "4448:4433/udp"
+    restart: unless-stopped
+    volumes:
+      - ./cert:/etc/relay/cert:ro
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  vod-publisher:
+    build:
+      context: apps/publisher
+      dockerfile: Dockerfile
+    depends_on:
+      - relay
+    restart: unless-stopped
+    volumes:
+      - ./source.mp4:/app/source.mp4:ro
+    environment:
+      RELAY_URL: "https://relay:4433"
+      RUST_LOG: "info"
+
+  live-publisher:
+    build:
+      context: apps/moqtail-pub
+      dockerfile: Dockerfile
+    depends_on:
+      - relay
+    restart: unless-stopped
+    volumes:
+      - ./source.mp4:/source.mp4:ro
+    environment:
+      RELAY_URL: "https://relay:4433"
+      STREAM_NAME: "moqtail-watch-party-live/video"
+      INPUT_FILE: "/source.mp4"
+      LOOP: "true"
+      VIDEO_BITRATE: "2M"
+      RUST_LOG: "info"
+      # Set SHOW_TIMESTAMP=true to overlay timestamp on video
+      # SHOW_TIMESTAMP: "true"
+
+  server:
+    build:
+      context: apps/server
+      dockerfile: Dockerfile
+    ports:
+      - "15001:8080"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  client:
+    build:
+      context: apps/client
+      dockerfile: Dockerfile
+    depends_on:
+      - server
+      - relay
+    ports:
+      - "15173:4173"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:4173"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
