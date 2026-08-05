@@ -28,6 +28,18 @@ echo "  Relay: $RELAY_URL"
 echo "  Stream: $STREAM_NAME"
 echo "  Loop: $LOOP"
 
+# Encoder settings overridable from environment
+X264_PRESET="${X264_PRESET:-ultrafast}"
+AUDIO_BITRATE="${AUDIO_BITRATE:-128k}"
+VIDEO_BITRATE="${VIDEO_BITRATE:-2M}"
+VIDEO_MAXRATE="${VIDEO_MAXRATE:-$VIDEO_BITRATE}"
+VIDEO_MINRATE="${VIDEO_MINRATE:-$VIDEO_BITRATE}"
+VIDEO_BUFSIZE="${VIDEO_BUFSIZE:-$VIDEO_BITRATE}"
+
+echo "  x264 preset: $X264_PRESET"
+echo "  Video bitrate: $VIDEO_BITRATE (min=$VIDEO_MINRATE max=$VIDEO_MAXRATE buf=$VIDEO_BUFSIZE)"
+echo "  Audio bitrate: $AUDIO_BITRATE"
+
 # Build loop argument
 LOOP_ARG=""
 if [ "$LOOP" = "true" ]; then
@@ -49,9 +61,9 @@ exec ffmpeg -hide_banner -loglevel warning \
     -fflags nobuffer \
     -f mp4 \
     -movflags cmaf+separate_moof+delay_moov+skip_trailer \
-    -c:v libx264 -x264-params "nal-hrd=cbr" \
-    -c:a aac -b:a 128k \
-    -b:v ${VIDEO_BITRATE:-2M} -bufsize ${VIDEO_BITRATE:-2M} -maxrate ${VIDEO_BITRATE:-2M} -minrate ${VIDEO_BITRATE:-2M} \
+    -c:v libx264 -preset "$X264_PRESET" -x264-params "nal-hrd=cbr" \
+    -c:a aac -b:a "$AUDIO_BITRATE" \
+    -b:v "$VIDEO_BITRATE" -bufsize "$VIDEO_BUFSIZE" -maxrate "$VIDEO_MAXRATE" -minrate "$VIDEO_MINRATE" \
     -write_prft wallclock \
     -video_track_timescale 90000 \
     -r 25 -g 25 -keyint_min 25 -force_key_frames "expr:gte(t,n_forced*1)" \
