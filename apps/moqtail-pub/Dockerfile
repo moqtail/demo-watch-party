@@ -7,10 +7,10 @@ RUN apk add --no-cache musl-dev openssl-dev openssl-libs-static pkgconf git
 COPY Cargo.toml Cargo.lock* ./
 
 RUN mkdir src && echo "fn main() {}" > src/main.rs
-RUN cargo build --release 2>/dev/null || true
+RUN cargo build || true
 
 COPY src ./src
-RUN touch src/main.rs && cargo build --release
+RUN touch src/main.rs && cargo build
 
 FROM alpine:3.21
 
@@ -22,7 +22,7 @@ RUN apk add --no-cache \
     bash \
     font-dejavu
 
-COPY --from=builder /app/target/release/moqtail-pub /usr/local/bin/moqtail-pub
+COPY --from=builder /app/target/debug/moqtail-pub /usr/local/bin/moqtail-pub
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh

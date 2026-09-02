@@ -14,7 +14,7 @@ COPY Cargo.toml ./
 
 # Create dummy src to pre-compile dependencies
 RUN mkdir src && echo "fn main() {}" > src/main.rs && \
-    cargo build 2>/dev/null || true && \
+    cargo build || true && \
     rm -rf src
 
 # Copy actual source (will be overwritten by volume mount)

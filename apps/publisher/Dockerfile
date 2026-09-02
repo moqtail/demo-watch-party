@@ -7,7 +7,7 @@ RUN apk add --no-cache musl-dev openssl-dev openssl-libs-static pkgconf git
 COPY Cargo.toml Cargo.lock* ./
 
 RUN mkdir src && echo "fn main() {}" > src/main.rs
-RUN cargo build --release 2>/dev/null || true
+RUN cargo build || true
 
 COPY src ./src
 RUN touch src/main.rs && cargo build --release
