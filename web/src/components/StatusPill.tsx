@@ -1,0 +1,47 @@
+/**
+ * Copyright 2026 The MOQtail Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import type { PlayerState } from 'moqtail/player';
+import { cn } from '@/lib/utils';
+import { useAppSelector } from '@/store';
+
+const DOT: Partial<Record<PlayerState, string>> = {
+  playing: 'bg-green-500',
+  paused: 'bg-neutral-400',
+  ended: 'bg-neutral-400',
+  stalled: 'bg-yellow-500',
+  connecting: 'bg-yellow-500 animate-pulse',
+  ready: 'bg-yellow-500',
+  reconnecting: 'bg-orange-500 animate-pulse',
+  error: 'bg-red-500',
+};
+
+/** Player state · live or on-demand · the playing rendition, when known. */
+export default function StatusPill() {
+  const state = useAppSelector(s => s.player.state);
+  const streamType = useAppSelector(s => s.player.streamType);
+  const rendition = useAppSelector(s => s.player.rendition);
+  const parts = [state, streamType === 'unknown' ? null : streamType, rendition].filter(Boolean);
+
+  return (
+    <div
+      className="bg-muted text-muted-foreground flex h-8 items-center gap-2 rounded-full px-3 font-mono text-[11px] tabular-nums"
+      aria-live="polite"
+    >
+      <span className={cn('size-2 shrink-0 rounded-full', DOT[state] ?? 'bg-neutral-500')} />
+      <span>{parts.join(' · ')}</span>
+    </div>
+  );
+}

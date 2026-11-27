@@ -1,9 +1,0 @@
-{
-  "type": "module",
-  "workspaces": [
-    "apps/*"
-  ],
-  "optionalDependencies": {
-    "lightningcss": "^1.32.0"
-  }
-}

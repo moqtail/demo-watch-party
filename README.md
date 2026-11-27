@@ -2,6 +2,10 @@
 
 This project uses the MOQT protocol to enable **synchronized (time-aligned) watch parties** across distributed users, enabling both **video-on-demand (VoD) and live playback** with integrated video conferencing.
 
+This branch rewrites the demo as **one static web page** (`web/`): no app server, no publisher, no Docker. Rooms, presence, chat, playback sync and webcams will all go through a MOQT relay using the [`moqtail`](https://www.npmjs.com/package/moqtail) library. The previous implementation (WebSocket server, Rust publishers, Docker Compose) is on `main`.
+
+**Status:** the player is done (relay selection, live and VOD channels from the relay, channel switching, settings). Rooms, sync, chat and webcams come next. The online demo below still runs the previous implementation.
+
 ---
 ## Online Demo
 Available at [https://watch-party.moqtail.dev](https://watch-party.moqtail.dev)
@@ -11,29 +15,19 @@ Available at [https://watch-party.moqtail.dev](https://watch-party.moqtail.dev)
 * [MOQ-n-Roll: Live Sports Watch Parties](https://dl.acm.org/doi/10.1145/3789239.3793290)
 
 ## Run Locally
-### Prerequisites
 
-* **Docker**
-* **Local Certificates**
-
-### Running the Demo
-
+Needs Node.js 20.19+ and a browser with WebTransport and Media Source Extensions (recent Chrome or Edge, Safari 26.4+). Content comes from the public relay `moqt://relay.moqtail.dev`, so no certificates or local services are needed.
 
 ```bash
-# 1. Install the local CA.
-mkcert -install
-
-# 2. Generate certificate files for 'localhost', '127.0.0.1', and '::1'.
-mkcert -key-file cert/key.pem -cert-file cert/cert.pem localhost 127.0.0.1 ::1
-
-# 3.a. Run the Docker containers for development with hot-reloading
-docker compose -f docker-compose.dev.yml up --build
-
-# 3.b. Or run the Docker containers for production
-docker compose up --build
+cd web
+corepack enable        # or prefix the commands below with `corepack`
+pnpm install
+pnpm dev               # http://localhost:5173
+pnpm build && pnpm preview   # production build on http://localhost:4173
 ```
 
-**The app will be available at [http://localhost:15173](http://localhost:15173) by default.**
+URL parameters (after `#/` or `#/watch`): `?relay=<moqt url>` picks another relay, `?channel=<id>` (`ch00` … `ch07`, `ch07_vod`) picks the starting channel.
 
-> [!NOTE]
-> If you experience issues with TLS certificates, please check the [README](cert/README.md) in the `cert` directory for troubleshooting steps.
+## API findings
+
+Where the `moqtail` API was missing something or needed a workaround is logged in [docs/api-findings.md](docs/api-findings.md).
