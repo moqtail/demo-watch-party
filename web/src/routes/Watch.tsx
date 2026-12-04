@@ -14,16 +14,20 @@
  * limitations under the License.
  */
 import { useEffect } from 'react';
-import { Navigate, useLocation, useSearchParams } from 'react-router';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { ArrowLeft } from 'lucide-react';
 import ConnectionLost from '@/components/ConnectionLost';
+import { CONTROL_BUTTON } from '@/components/controls';
 import Stage from '@/components/Stage';
+import { Button } from '@/components/ui/button';
 import { relayOverride } from '@/lib/relays';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { setConnection } from '@/store/playerSlice';
 
-/** Phase 1: the player with a channel picker. Becomes the room page later. */
+/** Watch alone: the player with a channel picker, outside any room. */
 export default function Watch() {
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const location = useLocation();
   const connection = useAppSelector(s => s.player.connection);
   const channelId = useAppSelector(s => s.player.channelId);
@@ -52,7 +56,18 @@ export default function Watch() {
 
   return (
     <>
-      <Stage />
+      <Stage
+        leading={
+          <Button
+            variant="ghost"
+            className={CONTROL_BUTTON}
+            onClick={() => navigate({ pathname: '/lobby' })}
+          >
+            <ArrowLeft className="size-3.5" />
+            <span>Lobby</span>
+          </Button>
+        }
+      />
       <ConnectionLost />
     </>
   );

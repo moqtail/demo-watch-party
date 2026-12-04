@@ -20,7 +20,10 @@ import { HashRouter, Route, Routes } from 'react-router';
 import { ThemeProvider } from '@/components/theme-provider';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { store } from '@/store';
+import RequireParty from '@/components/RequireParty';
 import Entry from '@/routes/Entry';
+import Lobby from '@/routes/Lobby';
+import Room from '@/routes/Room';
 import Watch from '@/routes/Watch';
 import './index.css';
 
@@ -32,7 +35,23 @@ createRoot(document.getElementById('root')!).render(
           <HashRouter>
             <Routes>
               <Route path="/" element={<Entry />} />
-              {/* Phase 1; becomes the room page later */}
+              <Route
+                path="/lobby"
+                element={
+                  <RequireParty>
+                    <Lobby />
+                  </RequireParty>
+                }
+              />
+              <Route
+                path="/room/:room"
+                element={
+                  <RequireParty>
+                    <Room />
+                  </RequireParty>
+                }
+              />
+              {/* Watch alone, outside any room */}
               <Route path="/watch" element={<Watch />} />
             </Routes>
           </HashRouter>

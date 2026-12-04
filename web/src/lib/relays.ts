@@ -43,6 +43,11 @@ export function availableRelays(): Relay[] {
   return custom ? [custom, ...RELAYS] : RELAYS;
 }
 
+/** Whether `url` looks like a relay address: `moqt://` or `https://` and a host. */
+export function isRelayUrl(url: string): boolean {
+  return /^(moqt|https):\/\//i.test(url.trim()) && relayHost(url) !== undefined;
+}
+
 /** The host name of a relay URL in any scheme, or undefined when it can't be parsed. */
 export function relayHost(url: string): string | undefined {
   try {

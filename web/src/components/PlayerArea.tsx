@@ -21,6 +21,7 @@ import type { MOQtailVideoElement } from 'moqtail/player/component';
 import { Button } from '@/components/ui/button';
 import { channelById, DEFAULT_CHANNEL_ID } from '@/lib/channels';
 import { catalogUrl } from '@/lib/msf';
+import { setPlayerElement } from '@/lib/player-element';
 import '@/lib/videojs';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { setConnectionLost, setPlayerStatus } from '@/store/playerSlice';
@@ -107,6 +108,7 @@ export default function PlayerArea() {
   // Element-level listeners: they outlive every player the element builds
   useEffect(() => {
     const video = videoRef.current!;
+    setPlayerElement(video);
     // Set before the first `src`: the element reads `autoplay` when it builds a player
     video.autoplay = true;
     video.muted = true;
@@ -136,6 +138,7 @@ export default function PlayerArea() {
       // Leaving the page: the element destroys its player when `src` goes
       detachRef.current();
       video.removeAttribute('src');
+      setPlayerElement(null);
     };
   }, [dispatch]);
 
@@ -160,8 +163,11 @@ export default function PlayerArea() {
   const loading = LOADING.includes(state) && !connectionLost;
 
   return (
+    // Stacked layout: as tall as a full-width 16:9 video (the Stage's px-6 is the 3rem), at most
+    // 70% of the screen, so the controls and the room panel stay right under it. Side by side
+    // (limitedHeight): whatever height the row leaves.
     <div
-      className="relative flex min-h-0 w-full flex-1 items-center justify-center"
+      className="limitedHeight:h-auto limitedHeight:min-h-0 limitedHeight:flex-1 relative flex h-[min(calc((100vw-3rem)*9/16),70dvh)] w-full shrink-0 items-center justify-center"
       style={{ containerType: 'size' }}
     >
       <div

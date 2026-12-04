@@ -14,19 +14,42 @@
  * limitations under the License.
  */
 import { useState } from 'react';
-import { Pencil, Tv } from 'lucide-react';
+import { Lock, Pencil, Tv } from 'lucide-react';
 import ChannelList from '@/components/ChannelList';
 import { CONTROL_BUTTON } from '@/components/controls';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useRoomRole } from '@/hooks/use-room-role';
 import { channelById } from '@/lib/channels';
 import { cn } from '@/lib/utils';
 import { useAppSelector } from '@/store';
 
-/** ABR's button pair: the current channel, and an edit button; both open the channel list. */
+/**
+ * ABR's button pair: the current channel, and an edit button; both open the channel list.
+ * A follower sees the leader's channel and can't change it.
+ */
 export default function ChannelPicker() {
   const [open, setOpen] = useState(false);
   const channel = channelById(useAppSelector(s => s.player.channelId));
+  const follower = useRoomRole() === 'follower';
+
+  if (follower)
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          {/* A disabled button gets no pointer events: the tooltip hangs on this wrapper */}
+          <span tabIndex={0} className="rounded-md">
+            <Button variant="ghost" className={CONTROL_BUTTON} disabled>
+              <Tv className="size-3.5" />
+              <span>{channel?.label ?? 'Waiting for the leader'}</span>
+              <Lock className="size-3" />
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>The leader chooses the channel</TooltipContent>
+      </Tooltip>
+    );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

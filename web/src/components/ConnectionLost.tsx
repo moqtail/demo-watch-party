@@ -23,10 +23,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { party } from '@/lib/party/session';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { resetConnection } from '@/store/playerSlice';
+import { resetRoom } from '@/store/roomSlice';
 
-/** ABR's ReloadPrompt: shown on a player error or a connection the player couldn't get back. */
+/**
+ * ABR's ReloadPrompt: shown on a player error, a connection the player couldn't get back, or a
+ * room session that ended.
+ */
 export default function ConnectionLost() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -43,7 +48,9 @@ export default function ConnectionLost() {
           <AlertDialogAction
             className="cursor-pointer"
             onClick={() => {
+              void party.disconnect();
               dispatch(resetConnection());
+              dispatch(resetRoom());
               navigate('/');
             }}
           >

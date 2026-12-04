@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import type { PlayerState } from 'moqtail/player';
+import { useRoomRole } from '@/hooks/use-room-role';
 import { cn } from '@/lib/utils';
 import { useAppSelector } from '@/store';
 
@@ -28,12 +29,15 @@ const DOT: Partial<Record<PlayerState, string>> = {
   error: 'bg-red-500',
 };
 
-/** Player state · live or on-demand · the playing rendition, when known. */
+/** Our role in a room · player state · live or on-demand · the playing rendition, when known. */
 export default function StatusPill() {
   const state = useAppSelector(s => s.player.state);
   const streamType = useAppSelector(s => s.player.streamType);
   const rendition = useAppSelector(s => s.player.rendition);
-  const parts = [state, streamType === 'unknown' ? null : streamType, rendition].filter(Boolean);
+  const role = useRoomRole();
+  const parts = [role, state, streamType === 'unknown' ? null : streamType, rendition].filter(
+    Boolean,
+  );
 
   return (
     <div

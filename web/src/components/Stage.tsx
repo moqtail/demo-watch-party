@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import ChannelPicker from '@/components/ChannelPicker';
 import PlayerArea from '@/components/PlayerArea';
 import Settings from '@/components/Settings';
@@ -24,8 +24,12 @@ import { useAppSelector } from '@/store';
 
 const READY = ['ready', 'playing', 'paused', 'stalled', 'ended'];
 
-/** ABR's Stage: the video, then a row of controls that fades in once the first player is ready. */
-export default function Stage() {
+/**
+ * ABR's Stage: the video, then a row of controls that fades in once the first player is ready.
+ * `panel` (a room's participants) sits below the video, or next to it on wide but short screens.
+ * `leading` goes first in the control row.
+ */
+export default function Stage({ panel, leading }: { panel?: ReactNode; leading?: ReactNode }) {
   const state = useAppSelector(s => s.player.state);
   // Stays true across channel switches, so the controls don't blink while the next one loads
   const [ready, setReady] = useState(false);
@@ -35,8 +39,8 @@ export default function Stage() {
 
   return (
     <div className="flex h-full w-full flex-col items-center justify-center overflow-y-auto">
-      <div className="limitedHeight:flex-row limitedHeight:max-w-full! flex h-full w-full flex-col gap-12 px-6 py-6">
-        <div className="flex min-h-0 w-full flex-1 flex-col gap-4">
+      <div className="limitedHeight:flex-row limitedHeight:max-w-full! flex h-full w-full flex-col justify-center-safe gap-12 px-6 py-6">
+        <div className="limitedHeight:flex-1 flex min-h-0 w-full flex-col justify-center gap-4">
           <PlayerArea />
           <div
             className={cn(
@@ -44,13 +48,14 @@ export default function Stage() {
               ready ? 'opacity-100' : 'opacity-0',
             )}
           >
+            {leading}
             <Settings />
             <ChannelPicker />
             <StatusPill />
             <ThemeToggle />
           </div>
         </div>
-        {/* Phase 2+: side panel (participants, chat), next to the video on limitedHeight screens */}
+        {panel}
       </div>
     </div>
   );

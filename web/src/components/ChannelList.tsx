@@ -23,6 +23,7 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command';
+import { useRoomRole } from '@/hooks/use-room-role';
 import { CHANNELS, type Channel } from '@/lib/channels';
 import { cn } from '@/lib/utils';
 import { useAppDispatch, useAppSelector } from '@/store';
@@ -50,17 +51,23 @@ export default function ChannelList({
 }) {
   const dispatch = useAppDispatch();
   const current = useAppSelector(s => s.player.channelId);
+  // A follower plays the leader's channel
+  const locked = useRoomRole() === 'follower';
 
   return (
     <Command className={className}>
       <CommandInput placeholder="Search channels…" />
       <CommandList>
         <CommandEmpty>No channel found.</CommandEmpty>
+        {locked && (
+          <p className="text-muted-foreground px-3 pt-2 text-xs">The leader chooses the channel.</p>
+        )}
         <CommandGroup>
           {CHANNELS.map(channel => (
             <CommandItem
               key={channel.id}
               value={`${channel.label} ${channel.namespace}`}
+              disabled={locked}
               className="cursor-pointer"
               onSelect={() => {
                 dispatch(setChannel(channel.id));

@@ -13,38 +13,72 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { ChevronDown } from 'lucide-react';
 import { MdWarning } from 'react-icons/md';
 import RelaySelection from '@/components/RelaySelection';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { apisAvailable as checkApis } from '@/lib/browser';
-import type { Relay } from '@/lib/relays';
-import { useAppDispatch } from '@/store';
+import { cleanName, NAME_MAX } from '@/lib/party/ids';
+import { party } from '@/lib/party/session';
+import { loadProfile, saveProfile } from '@/lib/profile';
+import { isRelayUrl, type Relay } from '@/lib/relays';
+import { cn } from '@/lib/utils';
+import { useAppDispatch, useAppSelector } from '@/store';
 import { setConnection } from '@/store/playerSlice';
+import { setName } from '@/store/roomSlice';
 
 const BUILD_COMMIT = import.meta.env.VITE_BUILD_COMMIT ?? 'dev';
 const BUILD_DATE = import.meta.env.VITE_BUILD_DATE ?? 'local';
+
+/** Where a guarded page sent us from (an invite link, say), to go back after this page. */
+export interface EntryState {
+  next?: string;
+}
 
 export default function Entry() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const location = useLocation();
+  const profile = useMemo(loadProfile, []);
+  const storedName = useAppSelector(s => s.room.name);
+  const connection = useAppSelector(s => s.player.connection);
   const [relay, setRelay] = useState<Relay>();
   const [apisAvailable] = useState(checkApis);
+  const [name, setNameInput] = useState(storedName || profile.name);
+  const [customRelay, setCustomRelay] = useState(profile.customRelay);
+  const [advancedOpen, setAdvancedOpen] = useState(profile.customRelay !== '');
   const onRelayChange = useCallback((r: Relay | undefined) => setRelay(r), []);
 
-  const start = () => {
-    if (!relay) return;
-    dispatch(setConnection({ url: relay.url }));
-    // keep ?channel= and friends for the Watch page
-    navigate({ pathname: '/watch', search: location.search });
+  const custom = customRelay.trim();
+  const customValid = custom === '' || isRelayUrl(custom);
+  const relayUrl = custom && customValid ? custom : relay?.url;
+  const cleaned = cleanName(name);
+  const next = (location.state as EntryState | null)?.next ?? '/lobby';
+
+  const start = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!relayUrl || !cleaned || !customValid) return;
+    saveProfile({ name: cleaned, customRelay: custom });
+    dispatch(setName(cleaned));
+    // Another relay than the room session's: start that session over
+    if (connection && connection.url !== relayUrl) void party.disconnect();
+    dispatch(setConnection({ url: relayUrl }));
+    // keep ?channel= and friends for the next page
+    navigate({ pathname: next, search: location.search });
   };
 
   return (
     <div className="container mx-auto flex h-full w-full items-center justify-center max-lg:px-4">
-      <div className="flex flex-col items-center justify-center gap-4 py-4 *:max-w-sm [&>button]:min-w-sm">
+      <form
+        onSubmit={start}
+        className="flex flex-col items-center justify-center gap-4 py-4 *:max-w-sm [&>button]:min-w-sm"
+      >
         <img
           width={200}
           height={288.44}
@@ -57,7 +91,63 @@ export default function Entry() {
           <br />
           with MOQ
         </h1>
-        <RelaySelection onRelayChange={onRelayChange} hidden={!apisAvailable} />
+        {apisAvailable && (
+          <div className="flex w-full flex-col gap-1.5">
+            <Label htmlFor="name">Your name</Label>
+            <Input
+              id="name"
+              value={name}
+              maxLength={NAME_MAX}
+              autoComplete="nickname"
+              placeholder="How others see you"
+              required
+              onChange={e => setNameInput(e.target.value)}
+            />
+          </div>
+        )}
+        <div
+          className={cn('w-full', custom && customValid && 'pointer-events-none opacity-50')}
+          aria-disabled={custom !== '' && customValid}
+        >
+          <RelaySelection onRelayChange={onRelayChange} hidden={!apisAvailable} />
+        </div>
+        {apisAvailable && (
+          <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="w-full">
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="text-muted-foreground cursor-pointer"
+              >
+                Advanced
+                <ChevronDown className={cn('transition-transform', advancedOpen && 'rotate-180')} />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="flex flex-col gap-1.5 pt-2">
+              <Label htmlFor="relay">MOQ relay address</Label>
+              <Input
+                id="relay"
+                value={customRelay}
+                autoCapitalize="off"
+                spellCheck={false}
+                placeholder="moqt://relay.example.com"
+                aria-invalid={!customValid}
+                onChange={e => setCustomRelay(e.target.value)}
+              />
+              <p
+                className={cn(
+                  'text-xs',
+                  customValid ? 'text-muted-foreground' : 'text-destructive',
+                )}
+              >
+                {customValid
+                  ? 'Used instead of the list above. Leave empty to use the list.'
+                  : 'Use a moqt:// or https:// address.'}
+              </p>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
         {!apisAvailable && (
           <Alert variant="destructive">
             <MdWarning />
@@ -68,13 +158,17 @@ export default function Entry() {
             </AlertDescription>
           </Alert>
         )}
-        <Button className="h-12 cursor-pointer" disabled={!relay || !apisAvailable} onClick={start}>
+        <Button
+          type="submit"
+          className="h-12 cursor-pointer"
+          disabled={!relayUrl || !apisAvailable || !cleaned || !customValid}
+        >
           <span className="font-bold">Let's Watch Together!</span>
         </Button>
         <span className="hidden font-mono text-[10px] text-neutral-600 tabular-nums select-none sm:block">
           {BUILD_COMMIT} · {BUILD_DATE}
         </span>
-      </div>
+      </form>
     </div>
   );
 }
