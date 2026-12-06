@@ -14,6 +14,13 @@ Entries 1–7 were known before the rewrite started; 8–12 were found in Phase 
 - **Proposal:** Export it as an opt-in entry point, e.g. `import 'moqtail/player/videojs'` (with `@videojs/html` as an optional peer dependency) that defines `moqtail-player`, `moqtail-skin` and a Video.js-aware `moqtail-video`.
 - **Severity:** annoying
 
+### 2. No simple data-track publish helper
+- **Where:** `web/src/lib/party/net.ts` (`openDataTrack`), used for each member's `party` track
+- **Problem:** Publishing a datagram data track takes `addOrUpdateTrack`, then `trackSources.get(...).trackAlias!`, then `publish`, then `createDatagramSender`, then `MoqtObject.newWithPayload` with 7 positional arguments, plus a dummy `ReadableStream` to back the PUBLISH. Ending it takes `publishDone(requestId)` and `removeTrack(track)`. DOGtail, `apps/meet` and this repo all write it by hand.
+- **Workaround:** `openDataTrack()`, DOGtail's `openTrack()` plus a `close()` that ends the track; the group number increments on each `send`.
+- **Proposal:** `const track = await client.openDataTrack(ns, name, { priority, datagrams: true }); track.send(payload) // group auto-increments`
+- **Severity:** annoying
+
 ### 4. No hook for VOD sync (wontfix)
 - **Where:** Phase 3 follower drift correction (planned)
 - **Problem:** The buffer-controller plugin slot is only attached for live streams, so there is no plugin point for "hold this media time" on VOD.

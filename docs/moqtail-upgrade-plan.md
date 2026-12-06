@@ -3,7 +3,7 @@
 ## Context
 
 Watch Party (`web/`) runs on `moqtail` 0.17.0. Building it turned up API gaps, listed in
-`docs/api-findings.md`. These moqtail commits on `main` close nine of them. They ship in the first
+`docs/api-findings.md`. These moqtail commits on `main` close eight of them. They ship in the first
 release after 0.17.0, 0.18.0 if it stays a minor release. Until then, use the `api-improvements`
 branch from git (step 0).
 
@@ -12,15 +12,14 @@ branch from git (step 0).
 | #13     | `9e5e2d3a` | fix(relay): don't list namespaces of ended sessions to new subscribers    |
 | #12     | `cc924907` | fix(moqtail): don't log a stream we stopped reading as an error           |
 | #5      | `fd841c85` | fix(moqtail): fail only the request when its stream closes unanswered     |
-| #2      | `5e23cec6` | feat(moqtail): add client.openDataTrack for message tracks                |
-| #8      | `836d0851` | fix(moqtail): read crossOrigin on moqtail-video as a string               |
-| #11     | `1eb48b37` | feat(moqtail): add activeVideoRendition to moqtail-video                  |
-| #3      | `06264bef` | feat(moqtail): let the player use a client the app opened                 |
-| #10     | `1c205ab8` | feat(moqtail): change the live target latency while playing               |
-| #9      | `9d4aca58` | feat(moqtail): let moqtail-video listen to its player across loads        |
+| #8      | `540163dc` | fix(moqtail): read crossOrigin on moqtail-video as a string               |
+| #11     | `4b814108` | feat(moqtail): add activeVideoRendition to moqtail-video                  |
+| #3      | `c6375556` | feat(moqtail): let the player use a client the app opened                 |
+| #10     | `46481cf2` | feat(moqtail): change the live target latency while playing               |
+| #9      | `b87cf408` | feat(moqtail): let moqtail-video listen to its player across loads        |
 
-Those findings are already gone from `docs/api-findings.md`. #7 (the playhead's wallclock time)
-was not done, so it is still there.
+Those findings are already gone from `docs/api-findings.md`. #2 (a data track helper) and #7 (the
+playhead's wallclock time) were not done, so they are still there.
 
 ## Ground rules
 
@@ -56,17 +55,7 @@ moqtail):
 This affects `web/src/lib/party/session.ts` (the `subscribeTracks` and `publishNamespace` checks)
 and `web/src/lib/party/net.ts`. Fix these before anything else, or the build fails.
 
-### 1. #2: `client.openDataTrack`
-
-- Replace `openDataTrack` in `web/src/lib/party/net.ts` with
-  `client.openDataTrack(FullTrackName.tryNew(ns, PARTY_TRACK), { datagrams: true, priority })`. The
-  priority is 0, as the current helper uses.
-- The result is a `DataTrack` (from `moqtail/client`) or a `RequestError`. Throw on the error, as
-  `join` does today.
-- Use `send(payload)` and `close()` as before.
-- Delete the local `DataTrack` interface and the helper's imports that are no longer used.
-
-### 2. #5: a closed request no longer takes the session down
+### 1. #5: a closed request no longer takes the session down
 
 - In `session.ts`, the lobby's `subscribeTracks` no longer ends the session when the relay closes
   the request without answering. It rejects with `RequestClosedError` (from `moqtail/model`), and
@@ -75,19 +64,19 @@ and `web/src/lib/party/net.ts`. Fix these before anything else, or the build fai
   than showing Connection lost.
 - Drop the "A throw here disconnects the whole client (finding #5)" comment.
 
-### 3. #8: delete the `crossOrigin` override
+### 2. #8: delete the `crossOrigin` override
 
 `MOQtailVideoElement` reflects `crossorigin` as a string. Delete the `crossOrigin` accessor and its
 comment from the `MOQtailVideo` subclass in `web/src/lib/videojs.ts`. Then check that Video.js no
 longer logs `[vjs-store] TypeError: e.toLowerCase is not a function` on page load.
 
-### 4. #11: `video.activeVideoRendition`
+### 3. #11: `video.activeVideoRendition`
 
 In `web/src/components/PlayerArea.tsx`, `activeRendition()` reads `video.activeVideoRendition`.
 That replaces the loop and the `(r as { active?: boolean }).active` cast. Keep the `activechange`
 listener: it is what announces a change.
 
-### 5. #9: `video.on` / `video.off`
+### 4. #9: `video.on` / `video.off`
 
 In `PlayerArea.tsx`:
 
@@ -97,7 +86,7 @@ In `PlayerArea.tsx`:
   guard. A replaced player's events never reach these listeners.
 - `load()` keeps setting `config` and `src`, and the initial `setPlayerStatus({ state: player.state })`.
 
-### 6. #10: change the target latency without a reload
+### 5. #10: change the target latency without a reload
 
 In the target latency effect of `PlayerArea.tsx`:
 
@@ -108,7 +97,7 @@ In the target latency effect of `PlayerArea.tsx`:
 
 The catalog's own target, if it sets one, still wins.
 
-### 7. #3: one session per tab
+### 6. #3: one session per tab
 
 When the party session's client (`session.ts`) is connected to the same relay as the player, pass it
 to the player with `video.config = { client, plugins: [...] }`.
@@ -122,7 +111,7 @@ to the player with `video.config = { client, plugins: [...] }`.
 - With no party session, or a different relay, leave `client` unset so the player opens its own.
 - A new party client means a new `config`, then `video.load()`.
 
-### 8. #12 and #13: nothing to change in code
+### 7. #12 and #13: nothing to change in code
 
 - #12: switching channels no longer logs `[MOQtail][data_stream] RecvStream closed with incomplete data` as an error.
 - #13 is a relay fix. Once `relay.moqtail.dev` runs a relay with it, a new SUBSCRIBE_NAMESPACE no
