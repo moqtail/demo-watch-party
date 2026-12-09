@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@moqtail/plugin-abr':
+        specifier: github:moqtail/moqtail#main&path:libs/plugin-abr
+        version: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts)
       '@reduxjs/toolkit':
         specifier: ^2.13.0
         version: 2.15.0(@types/react@19.3.3)(react-redux@9.3.1(@types/react@19.3.3)(react@19.3.1)(redux@5.0.1))(react@19.3.1)
@@ -194,8 +197,8 @@ importers:
         specifier: ^0.3.5
         version: 0.3.5
       moqtail:
-        specifier: ^0.17.0
-        version: 0.17.0(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2)
+        specifier: github:moqtail/moqtail#main&path:libs/moqtail-ts
+        version: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr)(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2)
       radix-ui:
         specifier: ^1.6.7
         version: 1.8.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -366,6 +369,12 @@ packages:
 
   '@lit/reactive-element@2.1.2':
     resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
+
+  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr':
+    resolution: {gitHosted: true, integrity: sha512-/wuCpyogcwFuYAJM0f/YWSMyEvQob9iD0Was60FlqSn6gAlZVdeko4m4fA6tZZTyLsgFft0pKypzWVVWWk6eFw==, path: libs/plugin-abr, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91}
+    version: 0.17.0
+    peerDependencies:
+      moqtail: ^0.17.0
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -1655,6 +1664,9 @@ packages:
       react: ^18 || ^19 || ^19.0.0-rc
       react-dom: ^18 || ^19 || ^19.0.0-rc
 
+  comlink@4.4.2:
+    resolution: {integrity: sha512-OxGdvBmJuNKSCMO4NTl1L47VRp6xn2wG4F/2hYzB6tiCb709otOxtEYCSvK80PtjODfXXZu8ds+Nw5kVCjqd2g==}
+
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
@@ -1876,9 +1888,11 @@ packages:
   media-tracks@0.3.5:
     resolution: {integrity: sha512-l54rkKXlLBt3ob3zOLWHcnjvwUmX5bNEZ70igyapOZZC9imzqBmq1oz8p2roiV04KhjblFIi2hetLPF1oYVLRA==}
 
-  moqtail@0.17.0:
-    resolution: {integrity: sha512-plR/JnfMSi6kbLqN1BuwAWkKbBIopQ03uMgytVbPGcQh0GZz3ncwx4gJN25cazOqZk5OPDCfPf/LPDPgcYy9KQ==}
+  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts:
+    resolution: {gitHosted: true, integrity: sha512-/wuCpyogcwFuYAJM0f/YWSMyEvQob9iD0Was60FlqSn6gAlZVdeko4m4fA6tZZTyLsgFft0pKypzWVVWWk6eFw==, path: libs/moqtail-ts, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91}
+    version: 0.17.0
     peerDependencies:
+      '@moqtail/plugin-abr': ^0.17.0
       custom-media-element: ^1.4.7
       media-tracks: ^0.3.5
     peerDependenciesMeta:
@@ -2401,6 +2415,10 @@ snapshots:
   '@lit/reactive-element@2.1.2':
     dependencies:
       '@lit-labs/ssr-dom-shim': 1.6.0
+
+  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts)':
+    dependencies:
+      moqtail: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr)(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2)
 
   '@oxc-project/types@0.160.0': {}
 
@@ -3552,6 +3570,8 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
 
+  comlink@4.4.2: {}
+
   convert-source-map@2.0.0: {}
 
   cookie-es@3.1.1: {}
@@ -3708,8 +3728,10 @@ snapshots:
 
   media-tracks@0.3.5: {}
 
-  moqtail@0.17.0(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2):
+  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr)(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2):
     dependencies:
+      '@moqtail/plugin-abr': https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts)
+      comlink: 4.4.2
       valibot: 1.5.0(typescript@7.0.2)
     optionalDependencies:
       custom-media-element: 1.4.7

@@ -1,0 +1,3 @@
+allowBuilds:
+  "moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts": true
+  "@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr": true
