@@ -27,9 +27,17 @@ const READY = ['ready', 'playing', 'paused', 'stalled', 'ended'];
 /**
  * ABR's Stage: the video, then a row of controls that fades in once the first player is ready.
  * `panel` (a room's participants) sits below the video, or next to it on wide but short screens.
- * `leading` goes first in the control row.
+ * `leading` goes first in the control row, and `banner` above the video.
  */
-export default function Stage({ panel, leading }: { panel?: ReactNode; leading?: ReactNode }) {
+export default function Stage({
+  panel,
+  leading,
+  banner,
+}: {
+  panel?: ReactNode;
+  leading?: ReactNode;
+  banner?: ReactNode;
+}) {
   const state = useAppSelector(s => s.player.state);
   // Stays true across channel switches, so the controls don't blink while the next one loads
   const [ready, setReady] = useState(false);
@@ -41,6 +49,7 @@ export default function Stage({ panel, leading }: { panel?: ReactNode; leading?:
     <div className="flex h-full w-full flex-col items-center justify-center overflow-y-auto">
       <div className="limitedHeight:flex-row limitedHeight:max-w-full! flex h-full w-full flex-col justify-center-safe gap-12 px-6 py-6">
         <div className="limitedHeight:flex-1 flex min-h-0 w-full flex-col justify-center gap-4">
+          {banner}
           <PlayerArea />
           <div
             className={cn(

@@ -15,8 +15,7 @@
  */
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
-/** Phase 1 tabs. Later: Sync, Research (Phase 5) and Devices (Phase 4). */
-export const SETTINGS_TABS = ['Channel', 'Player'] as const;
+export const SETTINGS_TABS = ['Channel', 'Player', 'Research'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 interface GeneralState {

@@ -16,11 +16,13 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { useDispatch, useSelector } from 'react-redux';
 import general from './generalSlice';
+import media from './mediaSlice';
 import player from './playerSlice';
 import room from './roomSlice';
+import sync from './syncSlice';
 
 export const store = configureStore({
-  reducer: { general, player, room },
+  reducer: { general, player, room, sync, media },
 });
 
 export type RootState = ReturnType<typeof store.getState>;

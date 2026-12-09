@@ -13,11 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { MonitorPlay, Tv, type LucideIcon } from 'lucide-react';
+import { FlaskConical, MonitorPlay, Tv, type LucideIcon } from 'lucide-react';
 import { FaGear } from 'react-icons/fa6';
 import ChannelList from '@/components/ChannelList';
 import { CONTROL_BUTTON } from '@/components/controls';
 import PlayerTab from '@/components/Settings/PlayerTab';
+import ResearchTab from '@/components/Settings/ResearchTab';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -55,6 +56,7 @@ import {
 const TABS: Record<SettingsTab, { icon: LucideIcon; content: () => React.ReactNode }> = {
   Channel: { icon: Tv, content: () => <ChannelList className="rounded-md border" /> },
   Player: { icon: MonitorPlay, content: () => <PlayerTab /> },
+  Research: { icon: FlaskConical, content: () => <ResearchTab /> },
 };
 
 /** ABR's Settings dialog: a sidebar of tabs on desktop, a row of buttons on mobile. */
@@ -80,7 +82,9 @@ export default function Settings() {
       </DialogTrigger>
       <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden p-0 md:max-w-175 lg:max-w-200">
         <DialogTitle className="sr-only">Settings</DialogTitle>
-        <DialogDescription className="sr-only">Channel and player settings.</DialogDescription>
+        <DialogDescription className="sr-only">
+          Channel, player and research settings.
+        </DialogDescription>
         <SidebarProvider className="min-h-0">
           <Sidebar collapsible="none" className="hidden h-auto self-stretch md:flex">
             <SidebarContent>

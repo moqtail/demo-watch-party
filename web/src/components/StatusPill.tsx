@@ -29,13 +29,28 @@ const DOT: Partial<Record<PlayerState, string>> = {
   error: 'bg-red-500',
 };
 
-/** Our role in a room · player state · live or on-demand · the playing rendition, when known. */
+/**
+ * Our role in a room · how a VOD follower keeps up · player state · live or on-demand · the
+ * playing rendition, when known.
+ */
 export default function StatusPill() {
   const state = useAppSelector(s => s.player.state);
   const streamType = useAppSelector(s => s.player.streamType);
   const rendition = useAppSelector(s => s.player.rendition);
+  const standalone = useAppSelector(s => s.sync.standalone);
+  const zone = useAppSelector(s => s.sync.status?.zone);
   const role = useRoomRole();
-  const parts = [role, state, streamType === 'unknown' ? null : streamType, rendition].filter(
+  const sync =
+    role !== 'follower' || streamType !== 'on-demand'
+      ? null
+      : standalone
+        ? 'standalone'
+        : zone === 'stay'
+          ? 'in sync'
+          : zone
+            ? 'catching up'
+            : null;
+  const parts = [role, sync, state, streamType === 'unknown' ? null : streamType, rendition].filter(
     Boolean,
   );
 

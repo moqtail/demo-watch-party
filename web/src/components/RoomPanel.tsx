@@ -15,7 +15,9 @@
  */
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Check, Crown, Link2, LogOut } from 'lucide-react';
+import { Check, Link2, LogOut } from 'lucide-react';
+import Chat from '@/components/Chat';
+import ParticipantTile from '@/components/ParticipantTile';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -36,7 +38,10 @@ function inviteLink(room: string, relayUrl: string): string {
   return relayUrl === RELAYS[0]?.url ? base : `${base}?relay=${encodeURIComponent(relayUrl)}`;
 }
 
-/** The side panel of a room: its name, an invite link, Leave, and who's watching. */
+/**
+ * The side panel of a room: its name, an invite link, Leave, a tile for everyone watching (with
+ * their camera), and the chat. Next to the video on wide screens, below it otherwise.
+ */
 export default function RoomPanel() {
   const navigate = useNavigate();
   const current = useAppSelector(s => s.room.current);
@@ -67,7 +72,7 @@ export default function RoomPanel() {
   };
 
   return (
-    <aside className="bg-card limitedHeight:w-80 limitedHeight:self-stretch flex w-full shrink-0 flex-col overflow-hidden rounded-xl border shadow-sm">
+    <aside className="bg-card limitedHeight:w-80 limitedHeight:h-auto limitedHeight:self-stretch flex h-[36rem] w-full shrink-0 flex-col overflow-hidden rounded-xl border shadow-sm">
       <div className="flex items-center gap-2 border-b px-4 py-3">
         <div className="flex min-w-0 flex-col">
           <span className="text-muted-foreground text-[11px]">Room</span>
@@ -102,28 +107,17 @@ export default function RoomPanel() {
           {members.length}
         </Badge>
       </div>
-      <ul className="limitedHeight:max-h-none limitedHeight:flex-1 flex max-h-64 flex-col gap-0.5 overflow-y-auto px-2 pb-3">
+      <ul className="limitedHeight:max-h-[45%] grid max-h-72 shrink-0 grid-cols-2 gap-2 overflow-y-auto px-3 pb-3">
         {members.map(m => (
-          <li key={m.id} className="flex items-center gap-3 rounded-md px-2 py-1.5">
-            <span
-              className="bg-muted grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold uppercase"
-              aria-hidden
-            >
-              {m.name.slice(0, 1)}
-            </span>
-            <span className="min-w-0 truncate text-sm">
-              {m.name}
-              {m.id === me.id && <span className="text-muted-foreground"> (you)</span>}
-            </span>
-            {m.role === 'leader' && (
-              <Badge size="sm" className="ml-auto gap-1">
-                <Crown className="size-2.5" />
-                Leader
-              </Badge>
-            )}
-          </li>
+          <ParticipantTile
+            key={m.id}
+            member={m}
+            isMe={m.id === me.id}
+            meLeading={me.role === 'leader'}
+          />
         ))}
       </ul>
+      <Chat />
     </aside>
   );
 }

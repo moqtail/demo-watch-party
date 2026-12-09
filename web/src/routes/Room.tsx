@@ -17,7 +17,9 @@ import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
 import ConnectionLost from '@/components/ConnectionLost';
 import JoinCard from '@/components/JoinCard';
+import MediaToggles from '@/components/MediaToggles';
 import RoomPanel from '@/components/RoomPanel';
+import { StandaloneBanner, StandaloneToggle } from '@/components/Standalone';
 import Stage from '@/components/Stage';
 import { isRoomName } from '@/lib/party/ids';
 import { party } from '@/lib/party/session';
@@ -52,7 +54,20 @@ export default function Room() {
 
   return (
     <>
-      {joined ? <Stage panel={<RoomPanel />} /> : <JoinCard room={room} />}
+      {joined ? (
+        <Stage
+          panel={<RoomPanel />}
+          leading={
+            <>
+              <MediaToggles />
+              <StandaloneToggle />
+            </>
+          }
+          banner={<StandaloneBanner />}
+        />
+      ) : (
+        <JoinCard room={room} />
+      )}
       <ConnectionLost />
     </>
   );

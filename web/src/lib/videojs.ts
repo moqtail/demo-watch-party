@@ -27,6 +27,7 @@ import '@videojs/html/ui/live-button';
 import { createPlayer, liveFeature, MediaAttachMixin } from '@videojs/html';
 import { videoFeatures, VideoSkinElement } from '@videojs/html/video';
 import { MOQtailVideoElement } from 'moqtail/player/component';
+import { allowControl } from '@/lib/party/control';
 import SKIN_CSS from './videojs.css?raw';
 
 const skinSheet = new CSSStyleSheet();
@@ -65,6 +66,20 @@ class MOQtailVideo extends MediaAttachMixin(MOQtailVideoElement) {
   set crossOrigin(value: string | null) {
     if (value === null) this.removeAttribute('crossorigin');
     else this.setAttribute('crossorigin', value);
+  }
+
+  // Playback controls go through the room's gate (lib/party/control.ts)
+  play(): Promise<void> {
+    return allowControl({ action: 'play' }) ? super.play() : Promise.resolve();
+  }
+  pause(): void {
+    if (allowControl({ action: 'pause' })) super.pause();
+  }
+  get currentTime(): number {
+    return super.currentTime;
+  }
+  set currentTime(value: number) {
+    if (allowControl({ action: 'seek', position: value })) super.currentTime = value;
   }
 }
 

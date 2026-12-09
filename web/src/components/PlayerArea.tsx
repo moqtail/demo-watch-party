@@ -18,7 +18,9 @@ import { CgSpinner } from 'react-icons/cg';
 import { VolumeX } from 'lucide-react';
 import { abr, liveBuffer, type PlayerState } from 'moqtail/player';
 import type { MOQtailVideoElement } from 'moqtail/player/component';
+import ResearchOverlay from '@/components/ResearchOverlay';
 import { Button } from '@/components/ui/button';
+import { useRoomRole } from '@/hooks/use-room-role';
 import { channelById, DEFAULT_CHANNEL_ID } from '@/lib/channels';
 import { catalogUrl } from '@/lib/msf';
 import { setPlayerElement } from '@/lib/player-element';
@@ -53,6 +55,8 @@ export default function PlayerArea() {
   const targetLatency = useAppSelector(s => s.player.targetLatency);
   const state = useAppSelector(s => s.player.state);
   const connectionLost = useAppSelector(s => s.player.connectionLost);
+  const streamType = useAppSelector(s => s.player.streamType);
+  const inRoom = useRoomRole() !== null;
   const namespace = (channelById(channelId) ?? channelById(DEFAULT_CHANNEL_ID)!).namespace;
   const [muted, setMuted] = useState(true);
 
@@ -180,7 +184,11 @@ export default function PlayerArea() {
         }
       >
         <moqtail-player>
-          <moqtail-skin className="block h-full w-full">
+          {/* In a room, nobody pauses live: the gate refuses it, and the skin hides the button */}
+          <moqtail-skin
+            className="block h-full w-full"
+            data-no-pause={inRoom && streamType === 'live' ? '' : undefined}
+          >
             <moqtail-video
               ref={videoRef}
               className="block h-full w-full"
@@ -190,6 +198,7 @@ export default function PlayerArea() {
             />
           </moqtail-skin>
         </moqtail-player>
+        <ResearchOverlay />
         {loading && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-white/80">
             <CgSpinner className="size-32 animate-spin" />

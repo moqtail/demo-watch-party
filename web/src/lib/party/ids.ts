@@ -24,6 +24,15 @@ export const userNamespace = (room: string, userId: string) => `${NS_ROOT}/${roo
 /** The track every member publishes its party messages on. */
 export const PARTY_TRACK = 'party';
 
+/**
+ * Webcam and mic tracks live under their own prefix: the lobby subscribes to every track under
+ * NS_ROOT, and shouldn't be sent everyone's media (finding #17).
+ */
+export const MEDIA_ROOT = 'moqtail/watch-party-media';
+export const mediaNamespace = (room: string, userId: string) => `${MEDIA_ROOT}/${room}/${userId}`;
+export const VIDEO_TRACK = 'video';
+export const AUDIO_TRACK = 'audio';
+
 export const ROOM_MAX = 32;
 export const NAME_MAX = 16;
 

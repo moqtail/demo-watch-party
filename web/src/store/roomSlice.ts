@@ -24,7 +24,26 @@ export interface Member {
   role: Role;
   /** Shared clock, ms. */
   joinedAt: number;
+  /** A follower playing on their own (VOD Standalone). */
+  standalone: boolean;
+  /** Sending their webcam, their mic. */
+  cam: boolean;
+  mic: boolean;
 }
+
+/** A chat message as the panel shows it. */
+export interface ChatEntry {
+  id: string;
+  /** Sender's user id. */
+  from: string;
+  name: string;
+  text: string;
+  /** Shared clock, ms. */
+  at: number;
+}
+
+/** The chat keeps this many messages. */
+const CHAT_KEEP = 200;
 
 /**
  * - `probing`: listening to the room's `meta` before offering a role
@@ -54,6 +73,8 @@ interface RoomSliceState {
   } | null;
   /** Everyone else in the current room with a recent `meta`, by user id. */
   peers: Record<string, Member>;
+  /** The current room's chat since we joined, oldest first. */
+  chat: ChatEntry[];
 }
 
 const initialState: RoomSliceState = {
@@ -61,6 +82,7 @@ const initialState: RoomSliceState = {
   lobby: { status: 'idle', rooms: {} },
   current: null,
   peers: {},
+  chat: [],
 };
 
 const roomSlice = createSlice({
@@ -85,6 +107,7 @@ const roomSlice = createSlice({
         leaderContent: null,
       };
       state.peers = {};
+      state.chat = [];
     },
     setRoomPhase(state, action: PayloadAction<{ phase: RoomPhase; error?: string | null }>) {
       if (!state.current) return;
@@ -103,15 +126,21 @@ const roomSlice = createSlice({
     removePeer(state, action: PayloadAction<string>) {
       delete state.peers[action.payload];
     },
+    addChat(state, action: PayloadAction<ChatEntry>) {
+      state.chat.push(action.payload);
+      if (state.chat.length > CHAT_KEEP) state.chat.splice(0, state.chat.length - CHAT_KEEP);
+    },
     leftRoom(state) {
       state.current = null;
       state.peers = {};
+      state.chat = [];
     },
     /** After a lost connection: the lobby and room go, the name stays. */
     resetRoom(state) {
       state.lobby = { status: 'idle', rooms: {} };
       state.current = null;
       state.peers = {};
+      state.chat = [];
     },
   },
 });
@@ -126,6 +155,7 @@ export const {
   setLeaderContent,
   upsertPeer,
   removePeer,
+  addChat,
   leftRoom,
   resetRoom,
 } = roomSlice.actions;

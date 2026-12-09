@@ -18,6 +18,7 @@ import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { HashRouter, Route, Routes } from 'react-router';
 import { ThemeProvider } from '@/components/theme-provider';
+import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { store } from '@/store';
 import RequireParty from '@/components/RequireParty';
@@ -55,6 +56,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/watch" element={<Watch />} />
             </Routes>
           </HashRouter>
+          <Toaster position="top-center" />
         </TooltipProvider>
       </ThemeProvider>
     </Provider>

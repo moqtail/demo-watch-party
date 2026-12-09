@@ -31,6 +31,8 @@ export interface MetaMsg {
   t: 'meta';
   name: string;
   role: Role;
+  /** The leadership term this member knows of: it grows with each new leader. */
+  term: number;
   /** Shared clock, ms. */
   joinedAt: number;
   standalone: boolean;
@@ -41,6 +43,8 @@ export interface MetaMsg {
 export interface StateMsg {
   t: 'state';
   seq: number;
+  /** The sender's leadership term. */
+  term: number;
   /** The channel's namespace, e.g. `moqtail/ch07_vod`. */
   content: string;
   playing: boolean;
@@ -63,6 +67,8 @@ export interface HandoverMsg {
   t: 'handover';
   id: string;
   to: string;
+  /** The term the new leader takes. */
+  term: number;
 }
 
 export interface ChatMsg {
@@ -89,6 +95,7 @@ type Raw = Record<string, unknown>;
 const str = (v: unknown, max: number) =>
   typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const term = (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : 0);
 const bool = (v: unknown) => v === true;
 
 function meta(r: Raw): MetaMsg | undefined {
@@ -100,6 +107,7 @@ function meta(r: Raw): MetaMsg | undefined {
     t: 'meta',
     name,
     role: r.role,
+    term: term(r.term),
     joinedAt,
     standalone: bool(r.standalone),
     cam: bool(r.cam),
@@ -115,7 +123,7 @@ function state(r: Raw): StateMsg | undefined {
   const rate = num(r.rate) ?? 1;
   if (seq === undefined || !content || position === undefined || at === undefined) return undefined;
   if (typeof r.playing !== 'boolean' || position < 0 || rate <= 0 || rate > 16) return undefined;
-  return { t: 'state', seq, content, playing: r.playing, position, at, rate };
+  return { t: 'state', seq, term: term(r.term), content, playing: r.playing, position, at, rate };
 }
 
 function request(r: Raw): RequestMsg | undefined {
@@ -131,7 +139,7 @@ function request(r: Raw): RequestMsg | undefined {
 function handover(r: Raw): HandoverMsg | undefined {
   const id = str(r.id, ID_MAX);
   const to = str(r.to, ID_MAX);
-  return id && to ? { t: 'handover', id, to } : undefined;
+  return id && to ? { t: 'handover', id, to, term: term(r.term) } : undefined;
 }
 
 function chat(r: Raw): ChatMsg | undefined {

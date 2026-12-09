@@ -53,3 +53,7 @@
 .video-time-slider-group:has(media-time-slider[data-disabled]) + .video-controls-spacer {
   display: block;
 }
+/* In a room, live has no pause (set by PlayerArea) */
+:host([data-no-pause]) .media-play-button {
+  display: none;
+}

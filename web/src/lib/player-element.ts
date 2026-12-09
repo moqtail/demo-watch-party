@@ -15,10 +15,18 @@
  */
 import type { MOQtailVideoElement } from 'moqtail/player/component';
 
-/** The page's one `<moqtail-video>`, for code outside React (the leader's `state`). */
+/** The page's one `<moqtail-video>`, for code outside React (the party session's sync). */
 let element: MOQtailVideoElement | null = null;
+const listeners = new Set<(video: MOQtailVideoElement | null) => void>();
 
 export const setPlayerElement = (video: MOQtailVideoElement | null) => {
   element = video;
+  for (const listener of listeners) listener(video);
 };
 export const getPlayerElement = () => element;
+
+/** Calls `listener` when the element mounts or goes; returns a function that stops. */
+export function onPlayerElement(listener: (video: MOQtailVideoElement | null) => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
