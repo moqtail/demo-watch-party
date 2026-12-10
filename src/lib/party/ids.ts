@@ -26,7 +26,7 @@ export const PARTY_TRACK = 'party';
 
 /**
  * Webcam and mic tracks live under their own prefix: the lobby subscribes to every track under
- * NS_ROOT, and shouldn't be sent everyone's media (finding #17).
+ * NS_ROOT, and shouldn't be sent everyone's media.
  */
 export const MEDIA_ROOT = 'moqtail/watch-party-media';
 export const mediaNamespace = (room: string, userId: string) => `${MEDIA_ROOT}/${room}/${userId}`;
@@ -47,6 +47,26 @@ export function newUserId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(4)), b =>
     b.toString(16).padStart(2, '0'),
   ).join('');
+}
+
+/** Words for a ready-made room name, as DOGtail does with birds. */
+const ROOM_WORDS = [
+  'popcorn',
+  'matinee',
+  'premiere',
+  'encore',
+  'cinema',
+  'nachos',
+  'couch',
+  'reel',
+  'trailer',
+  'sequel',
+];
+
+/** A room name to start with, so trying it out takes one click: "popcorn-421". */
+export function randomRoomName(): string {
+  const word = ROOM_WORDS[Math.floor(Math.random() * ROOM_WORDS.length)];
+  return `${word}-${100 + Math.floor(Math.random() * 900)}`;
 }
 
 /** What the user typed, as a room name: lower case, dashes for spaces, nothing else. */

@@ -51,7 +51,7 @@ interface Hooks {
  * The room's side of the player. The leader reports its playback; a VOD follower holds its video
  * to the leader's `state` with the 3-zone rule, and its own presses become requests. Live has no
  * sync and no pause, for anyone. The VOD sync runs here in app code: moqtail only attaches its
- * buffer controller to live streams (finding #4).
+ * buffer controller to live streams.
  */
 export class RoomPlayback {
   #mode: PlaybackMode = 'off';

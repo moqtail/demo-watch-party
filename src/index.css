@@ -227,5 +227,6 @@
   }
 }
 
-/* Wide but short screens (laptops): ABR puts the side panel next to the video */
-@custom-variant limitedHeight (@media (max-height: 1280px) and (min-width: 1024px));
+/* Wide screens: the side panel goes next to the video. ABR does it on laptops (short screens);
+   wide landscape monitors (16:10 or wider) too, where a stacked panel would fall off the screen. */
+@custom-variant limitedHeight (@media (min-width: 1024px) and ((max-height: 1280px) or (min-aspect-ratio: 16/10)));

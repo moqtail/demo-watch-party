@@ -66,7 +66,8 @@ export default function Chat() {
   };
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col border-t">
+    // No min-h-0: the section never shrinks below its input and a few lines of messages
+    <section className="flex flex-1 flex-col border-t">
       <h3 className="px-4 pt-3 pb-1 text-sm font-semibold">Chat</h3>
       <ol
         ref={listRef}

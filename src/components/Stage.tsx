@@ -48,12 +48,13 @@ export default function Stage({
   return (
     <div className="flex h-full w-full flex-col items-center justify-center overflow-y-auto">
       <div className="limitedHeight:flex-row limitedHeight:max-w-full! flex h-full w-full flex-col justify-center-safe gap-12 px-6 py-6">
-        <div className="limitedHeight:flex-1 flex min-h-0 w-full flex-col justify-center gap-4">
+        {/* Stacked, nothing shrinks and the page scrolls; side by side, the video gives way */}
+        <div className="limitedHeight:flex-1 limitedHeight:min-h-0 flex w-full shrink-0 flex-col justify-center gap-4">
           {banner}
           <PlayerArea />
           <div
             className={cn(
-              'flex w-full shrink flex-row flex-wrap items-center justify-center gap-2 px-8 text-center transition-all duration-300',
+              'flex w-full shrink-0 flex-row flex-wrap items-center justify-center gap-2 text-center transition-all duration-300 sm:px-8',
               ready ? 'opacity-100' : 'opacity-0',
             )}
           >

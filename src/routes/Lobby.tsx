@@ -24,7 +24,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { isRoomName, ROOM_MAX, toRoomSlug } from '@/lib/party/ids';
+import { isRoomName, randomRoomName, ROOM_MAX, toRoomSlug } from '@/lib/party/ids';
 import { party } from '@/lib/party/session';
 import { relayHost } from '@/lib/relays';
 import { useAppSelector } from '@/store';
@@ -39,7 +39,7 @@ export default function Lobby() {
   const name = useAppSelector(s => s.room.name);
   const status = useAppSelector(s => s.room.lobby.status);
   const rooms = useAppSelector(s => s.room.lobby.rooms);
-  const [newRoom, setNewRoom] = useState('');
+  const [newRoom, setNewRoom] = useState(randomRoomName);
 
   useEffect(() => {
     party.connect(url).catch(() => {}); // a failure shows the Connection lost dialog

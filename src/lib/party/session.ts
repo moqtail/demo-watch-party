@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { MOQtailClient } from 'moqtail/client';
-import { RequestError, Tuple, type MoqtObject, type Publish } from 'moqtail/model';
+import { isRequestError, Tuple, type MoqtObject, type Publish } from 'moqtail/model';
 import { CHANNELS } from '@/lib/channels';
 import { roomMedia } from '@/lib/media/room-media';
 import { syncLog } from '@/lib/research';
@@ -130,6 +130,8 @@ interface RoomRun {
   seen: Map<string, number>;
   msgSeq: number;
   lastRequest: { key: string; at: number } | null;
+  /** Back after a dropped session: join with whichever role the room has free, without asking. */
+  autoJoin: boolean;
 }
 
 /** Earliest `joinedAt` first, ties broken by the smaller user id: the same order on every client. */
@@ -142,19 +144,25 @@ const byLeadership = (a: Member & { term: number }, b: Member & { term: number }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+/** Waits before asking for the lobby again, ms; the session stays up while it does. */
+const LOBBY_RETRY_MS = [1000, 3000];
+/** After the session drops: waits before each try to connect again, ms. Then Connection lost. */
+const RECONNECT_MS = [500, 2000, 5000];
+
 /**
- * The room client: the tab's second MOQT session (the player has its own, finding #3). It lives
+ * The tab's MOQT session, which the player shares when it plays from the same relay. It lives
  * outside React, across the lobby and the room, and mirrors what the UI needs into the store.
  *
  * - One SUBSCRIBE_TRACKS on `moqtail/watch-party` for the whole session: the relay pushes every
  *   joined member's `party` track, in every room, and PUBLISH_DONE when it ends.
  * - Lobby: counts those tracks per room. Not namespaces: the relay keeps listing the namespaces
- *   of sessions that ended, but drops their tracks (finding #13).
+ *   of sessions that ended, but drops their tracks.
  * - Room: reads the `party` tracks of its own room; presence comes from them and their `meta`.
  * - Joining publishes `<room>/<userId>` with a `party` track. Each join gets a new user id: the
  *   relay doesn't deliver datagrams when a session republishes a track name it used before.
  * - Leadership has terms: a handover or a takeover starts a later one, and the latest wins, so a
  *   late message from an old leader can't take it back.
+ * - A dropped session reconnects a few times; a room we were in is joined again on its own.
  */
 class PartySession {
   #client: MOQtailClient | null = null;
@@ -162,6 +170,8 @@ class PartySession {
   #url: string | null = null;
   /** Ending the session on purpose: its `sessionterminated` isn't a lost connection. */
   #closing = false;
+  /** Connecting again after the session dropped; Connection lost only shows if that fails. */
+  #reconnecting = false;
   /** Every live `party` track the relay pushed, by PUBLISH request id. */
   #tracks = new Map<bigint, LiveTrack>();
   #roomsDirty = false;
@@ -215,6 +225,16 @@ class PartySession {
     });
   }
 
+  /** Whether the session dropped and is connecting again. */
+  get reconnecting(): boolean {
+    return this.#reconnecting;
+  }
+
+  /** The connected session to `url`, for the player to share; null while there's none. */
+  clientFor(url: string): MOQtailClient | null {
+    return this.#url === url ? this.#client : null;
+  }
+
   /** Connects to `url` once; later calls with the same URL share the session. */
   async connect(url: string): Promise<MOQtailClient> {
     if (this.#url === url) {
@@ -241,10 +261,13 @@ class PartySession {
       );
       await client.init();
       drainDatagrams(client);
-      // A throw here disconnects the whole client (finding #5); sessionterminated reports it
-      const { response } = await client.subscribeTracks(Tuple.fromUtf8Path(NS_ROOT));
-      if (response instanceof RequestError)
-        throw new Error(`relay refused the lobby: ${response.reasonPhrase?.phrase}`);
+      try {
+        await this.#subscribeLobby(client);
+      } catch (err) {
+        // No lobby, no rooms: end the session, which is still up
+        void client.disconnect().catch(() => {});
+        throw err;
+      }
       return client;
     })();
     this.#connecting = attempt;
@@ -260,7 +283,7 @@ class PartySession {
     } catch (err) {
       if (this.#connecting === attempt) {
         console.error('[party] could not connect', err);
-        store.dispatch(setConnectionLost(true));
+        if (!this.#reconnecting) store.dispatch(setConnectionLost(true));
       }
       throw err;
     } finally {
@@ -268,9 +291,31 @@ class PartySession {
     }
   }
 
+  /**
+   * The lobby's SUBSCRIBE_TRACKS. A refusal, or a request stream the relay closes without
+   * answering (`RequestClosedError`), fails only this request: it's asked again a few times.
+   */
+  async #subscribeLobby(client: MOQtailClient) {
+    for (let attempt = 0; ; attempt++) {
+      let error: unknown;
+      try {
+        const { response } = await client.subscribeTracks(Tuple.fromUtf8Path(NS_ROOT));
+        if (!isRequestError(response)) return;
+        error = new Error(`relay refused the lobby: ${response.reasonPhrase}`);
+      } catch (err) {
+        error = err;
+      }
+      const retry = LOBBY_RETRY_MS[attempt];
+      if (retry === undefined) throw error;
+      console.warn('[party] lobby subscription failed, asking again', error);
+      await sleep(retry);
+    }
+  }
+
   /** Leaves any room and ends the session. */
   async disconnect() {
     this.#closing = true;
+    this.#reconnecting = false;
     try {
       await this.leave();
       const client = this.#client;
@@ -287,9 +332,10 @@ class PartySession {
 
   /**
    * Opens the join card for `room`: reads its members' tracks and listens for PROBE_MS before
-   * offering a role. Calling it again for the same room keeps the current visit.
+   * offering a role, or with `autoJoin`, taking the free one. Calling it again for the same room
+   * keeps the current visit.
    */
-  enter(url: string, room: string) {
+  enter(url: string, room: string, autoJoin = false) {
     if (this.#releaseTimer) {
       clearTimeout(this.#releaseTimer);
       this.#releaseTimer = null;
@@ -310,6 +356,7 @@ class PartySession {
       seen: new Map(),
       msgSeq: 0,
       lastRequest: null,
+      autoJoin,
     };
     this.#run = run;
     store.dispatch(enteredRoom(room));
@@ -327,7 +374,9 @@ class PartySession {
       if (run.closed) return;
       run.timers.push(setInterval(() => this.#tick(run), TICK_MS));
       await sleep(PROBE_MS);
-      if (!run.closed && !run.me) store.dispatch(setRoomPhase({ phase: 'choosing' }));
+      if (run.closed || run.me) return;
+      if (run.autoJoin) void this.join(this.#freeRole(run));
+      else store.dispatch(setRoomPhase({ phase: 'choosing' }));
     })();
   }
 
@@ -353,8 +402,7 @@ class PartySession {
     let track: DataTrack | null = null;
     try {
       const res = await client.publishNamespace(Tuple.fromUtf8Path(ns));
-      if (res instanceof RequestError)
-        throw new Error(`relay refused: ${res.reasonPhrase?.phrase}`);
+      if (isRequestError(res)) throw new Error(`relay refused: ${res.reasonPhrase}`);
       published = true;
       track = await openDataTrack(client, ns, PARTY_TRACK);
       if (run.closed) throw new Error('left before joining');
@@ -820,13 +868,15 @@ class PartySession {
   #onTerminated(client: MOQtailClient, reason: unknown) {
     // Ours: the current client, or the one still connecting (not yet assigned)
     const ours = client === this.#client || (!this.#client && this.#connecting !== null);
-    if (this.#closing || !ours) return;
+    if (this.#closing || this.#reconnecting || !ours) return;
     console.error('[party] session ended', reason);
+    const url = this.#url;
+    const run = this.#run;
+    const room = run && !run.closed ? run.room : null;
     this.#client = null;
     this.#connecting = null;
     this.#url = null;
     this.#forgetTracks();
-    const run = this.#run;
     if (run) {
       this.#run = null;
       run.closed = true;
@@ -835,7 +885,47 @@ class PartySession {
       this.#playback.setMode('off');
       void roomMedia.stop();
     }
-    store.dispatch(setConnectionLost(true));
+    if (url) void this.#reconnect(url, room);
+    else store.dispatch(setConnectionLost(true));
+  }
+
+  /**
+   * After the session dropped: connects again, and joins `room` again if we were in one (the
+   * player, which shared the session, loads again on the new one). Connection lost shows only
+   * once every try failed.
+   */
+  async #reconnect(url: string, room: string | null) {
+    this.#reconnecting = true;
+    store.dispatch(setLobbyStatus('connecting'));
+    if (room) store.dispatch(enteredRoom(room));
+    for (const [i, wait] of RECONNECT_MS.entries()) {
+      await sleep(wait);
+      if (!this.#reconnecting) return; // left meanwhile (Restart, another relay)
+      try {
+        await this.connect(url);
+        break;
+      } catch (err) {
+        console.warn(`[party] reconnect ${i + 1}/${RECONNECT_MS.length} failed`, err);
+        if (i === RECONNECT_MS.length - 1) {
+          this.#reconnecting = false;
+          store.dispatch(setConnectionLost(true));
+          return;
+        }
+      }
+    }
+    if (!this.#reconnecting) return;
+    this.#reconnecting = false;
+    console.info('[party] reconnected');
+    // Only if that room's page is still open
+    const path = decodeURIComponent(location.hash.replace(/^#/, '').split('?')[0] ?? '');
+    if (room && path === `/room/${room}`) this.enter(url, room, true);
+  }
+
+  /** The role a room has free: leader when nobody leads, else follower (as the join card offers). */
+  #freeRole(run: RoomRun): Role {
+    for (const peer of run.peers.values())
+      if (peer.shown && peer.meta?.role === 'leader') return 'follower';
+    return 'leader';
   }
 }
 

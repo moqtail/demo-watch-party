@@ -31,7 +31,8 @@ const DOT: Partial<Record<PlayerState, string>> = {
 
 /**
  * Our role in a room · how a VOD follower keeps up · player state · live or on-demand · the
- * playing rendition, when known.
+ * playing rendition, when known. Always one line: phones leave the rendition out, and what still
+ * doesn't fit ends in an ellipsis.
  */
 export default function StatusPill() {
   const state = useAppSelector(s => s.player.state);
@@ -50,17 +51,28 @@ export default function StatusPill() {
           : zone
             ? 'catching up'
             : null;
-  const parts = [role, sync, state, streamType === 'unknown' ? null : streamType, rendition].filter(
-    Boolean,
-  );
+  const parts = [
+    { text: role },
+    { text: sync },
+    { text: state },
+    { text: streamType === 'unknown' ? null : streamType },
+    { text: rendition, wide: true },
+  ].filter(part => part.text);
 
   return (
     <div
-      className="bg-muted text-muted-foreground flex h-8 items-center gap-2 rounded-full px-3 font-mono text-[11px] tabular-nums"
+      className="bg-muted text-muted-foreground flex h-8 max-w-full min-w-0 items-center gap-2 rounded-full px-3 font-mono text-[11px] tabular-nums"
       aria-live="polite"
     >
       <span className={cn('size-2 shrink-0 rounded-full', DOT[state] ?? 'bg-neutral-500')} />
-      <span>{parts.join(' · ')}</span>
+      <span className="truncate">
+        {parts.map((part, i) => (
+          <span key={i} className={cn(part.wide && 'max-sm:hidden')}>
+            {i > 0 && ' · '}
+            {part.text}
+          </span>
+        ))}
+      </span>
     </div>
   );
 }

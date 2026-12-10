@@ -107,7 +107,8 @@ export default function RoomPanel() {
           {members.length}
         </Badge>
       </div>
-      <ul className="limitedHeight:max-h-[45%] grid max-h-72 shrink-0 grid-cols-2 gap-2 overflow-y-auto px-3 pb-3">
+      {/* Shrinks before the chat does, so the message input always fits */}
+      <ul className="limitedHeight:max-h-[45%] flex max-h-72 min-h-24 shrink flex-wrap content-start justify-center gap-3 overflow-y-auto px-3 pt-1.5 pb-3">
         {members.map(m => (
           <ParticipantTile
             key={m.id}

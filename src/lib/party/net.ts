@@ -19,7 +19,7 @@ import {
   Location,
   MoqtObject,
   ObjectForwardingPreference,
-  RequestError,
+  isRequestError,
   Tuple,
   type Publish,
 } from 'moqtail/model';
@@ -34,8 +34,8 @@ export interface DataTrack {
 /**
  * Publishes a data track whose objects go as datagrams (DOGtail's `openTrack`). Datagrams, not
  * streams: Safari stops granting credit for server-opened streams after a few dozen (WebKit bug
- * 319818). They can be lost, so callers repeat what matters. The boilerplate here is finding #2 in
- * docs/api-findings.md.
+ * 319818). They can be lost, so callers repeat what matters. moqtail has no helper for this, so
+ * the boilerplate lives here.
  */
 export async function openDataTrack(
   client: MOQtailClient,
@@ -53,9 +53,9 @@ export async function openDataTrack(
   client.addOrUpdateTrack(track);
   const alias = client.trackSources.get(ftn.toString())!.trackAlias!;
   const res = await client.publish(ftn, true, alias);
-  if (res instanceof RequestError) {
+  if (isRequestError(res)) {
     client.removeTrack(track);
-    throw new Error(`relay rejected ${namespace}/${name}: ${res.reasonPhrase?.phrase}`);
+    throw new Error(`relay rejected ${namespace}/${name}: ${res.reasonPhrase}`);
   }
   const sender = client.createDatagramSender(alias);
   let group = 0n;
@@ -121,7 +121,7 @@ export function readPushedTrack(
 /**
  * Reads and drops `client.receivedDatagramObjects`. The client queues every datagram it receives
  * there as well as handing it to `subscribeToTrackDatagrams` handlers, so a page that never reads
- * it keeps every datagram in memory (finding #18). Cancelling it would stop datagrams altogether.
+ * it keeps every datagram in memory. Cancelling it would stop datagrams altogether.
  */
 export function drainDatagrams(client: MOQtailClient) {
   void client.receivedDatagramObjects.pipeTo(new WritableStream()).catch(() => {

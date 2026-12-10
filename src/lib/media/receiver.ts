@@ -17,11 +17,11 @@ import type { MOQtailClient } from 'moqtail/client';
 import {
   FullTrackName,
   GroupOrder,
-  LocationFilter,
+  locationFilter,
   LocationFilterType,
   LOCProperties,
   LOCProperty,
-  RequestError,
+  isRequestError,
   Tuple,
   type MoqtObject,
 } from 'moqtail/model';
@@ -29,18 +29,28 @@ import { AUDIO_TRACK, VIDEO_TRACK } from '@/lib/party/ids';
 import { audioContext, level } from './audio';
 import type { DecoderIn, DecoderOut } from './decoder.worker';
 
-/** A peer may turn a device on just before its namespace reaches the relay: ask again this often. */
-const SUBSCRIBE_RETRY_MS = [1000, 2000, 4000];
+/** How often each wanted track is checked, ms. */
+const CHECK_MS = 1000;
+/**
+ * A wanted track that gave nothing for this long is subscribed again, ms: no picture (video) or
+ * no object (audio). A camera and a mic send all the time, and a keyframe comes every 2 s.
+ */
+const STALL_MS = 5000;
+/** Waits before subscribing again after a failure, doubling up to the last, ms. */
+const RETRY_MS = { first: 1000, max: 15_000 };
 
-type Kind = 'video' | 'audio';
+const KINDS = ['video', 'audio'] as const;
+type Kind = (typeof KINDS)[number];
 
 interface Subscription {
   /** Set once SUBSCRIBE_OK arrived. */
   requestId: bigint | null;
   cancelled: boolean;
+  /** When it last made progress (asked for, a picture, an object), performance.now() ms. */
+  progressAt: number;
+  /** Video: the decoder drew a picture from it. */
+  pictured: boolean;
 }
-
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** What the decoder needs from a LOC object: the payload, and for video the key flag and config. */
 function toDecoder(kind: Kind, obj: MoqtObject): [DecoderIn, Transferable[]] | null {
@@ -61,13 +71,18 @@ function toDecoder(kind: Kind, obj: MoqtObject): [DecoderIn, Transferable[]] | n
 /**
  * Everything we receive from one peer: their webcam on a canvas, their mic through the page's
  * AudioContext. Subscribes to each track while it's wanted (their `meta` says it's on, and for
- * video, a tile shows it).
+ * video, a tile shows it), and keeps it that way: a subscription that fails, ends, or gives
+ * nothing for STALL_MS is asked for again, as turning the device off and on would.
  */
 export class PeerReceiver {
   readonly #client: MOQtailClient;
   readonly #namespace: string;
   readonly #worker: Worker;
   #subs: Record<Kind, Subscription | null> = { video: null, audio: null };
+  #wanted: Record<Kind, boolean> = { video: false, audio: false };
+  #failures: Record<Kind, number> = { video: 0, audio: 0 };
+  #retryAt: Record<Kind, number> = { video: 0, audio: 0 };
+  #check: ReturnType<typeof setInterval>;
   #gain: GainNode | null = null;
   #player: AudioWorkletNode | null = null;
   #muted = false;
@@ -82,6 +97,7 @@ export class PeerReceiver {
     this.#namespace = namespace;
     this.#worker = new Worker(new URL('./decoder.worker.ts', import.meta.url), { type: 'module' });
     this.#worker.onmessage = (event: MessageEvent<DecoderOut>) => this.#onDecoded(event.data);
+    this.#check = setInterval(() => this.#keepUp(), CHECK_MS);
   }
 
   /** The tile's canvas; it can be handed over once. */
@@ -92,9 +108,13 @@ export class PeerReceiver {
 
   /** Subscribes to or drops each track. */
   want(kinds: { video: boolean; audio: boolean }) {
-    for (const kind of ['video', 'audio'] as const) {
-      if (kinds[kind] && !this.#subs[kind]) void this.#subscribe(kind);
-      else if (!kinds[kind] && this.#subs[kind]) this.#unsubscribe(kind);
+    for (const kind of KINDS) {
+      if (kinds[kind] === this.#wanted[kind]) continue;
+      this.#wanted[kind] = kinds[kind];
+      this.#failures[kind] = 0;
+      this.#retryAt[kind] = 0;
+      if (kinds[kind]) void this.#subscribe(kind);
+      else this.#unsubscribe(kind);
     }
   }
 
@@ -105,6 +125,7 @@ export class PeerReceiver {
 
   close() {
     this.#closed = true;
+    clearInterval(this.#check);
     this.#unsubscribe('video');
     this.#unsubscribe('audio');
     this.#worker.terminate();
@@ -118,45 +139,43 @@ export class PeerReceiver {
   }
 
   async #subscribe(kind: Kind) {
-    const sub: Subscription = { requestId: null, cancelled: false };
+    const sub: Subscription = {
+      requestId: null,
+      cancelled: false,
+      progressAt: performance.now(),
+      pictured: false,
+    };
     this.#subs[kind] = sub;
     const fullTrackName = FullTrackName.tryNew(
       Tuple.fromUtf8Path(this.#namespace),
       kind === 'video' ? VIDEO_TRACK : AUDIO_TRACK,
     );
-    for (let attempt = 0; ; attempt++) {
-      let res;
-      try {
-        res = await this.#client.subscribe({
-          fullTrackName,
-          priority: kind === 'audio' ? 0 : 1,
-          groupOrder: GroupOrder.Original,
-          forward: true,
-          locationFilter: new LocationFilter(LocationFilterType.NextObject),
-        });
-      } catch (err) {
-        console.warn(`[media] subscribe to ${this.#namespace}/${kind} failed`, err);
-        break;
-      }
-      if (sub.cancelled) {
-        if (!(res instanceof RequestError))
-          void this.#client.unsubscribe(res.requestId).catch(() => {});
-        return;
-      }
-      if (!(res instanceof RequestError)) {
-        sub.requestId = res.requestId;
-        void this.#read(kind, sub, res.stream);
-        return;
-      }
-      const retry = SUBSCRIBE_RETRY_MS[attempt];
-      if (retry === undefined) {
-        console.warn(`[media] no ${kind} from ${this.#namespace}: ${res.reasonPhrase?.phrase}`);
-        break;
-      }
-      await sleep(retry);
-      if (sub.cancelled) return;
+    let res: Awaited<ReturnType<MOQtailClient['subscribe']>> | null = null;
+    let failure: unknown;
+    try {
+      res = await this.#client.subscribe({
+        fullTrackName,
+        priority: kind === 'audio' ? 0 : 1,
+        groupOrder: GroupOrder.Original,
+        forward: true,
+        locationFilter: locationFilter(LocationFilterType.NextObject),
+      });
+    } catch (err) {
+      // RequestClosedError: the relay closed the request unanswered; the session is still up
+      failure = err;
     }
-    if (this.#subs[kind] === sub) this.#subs[kind] = null;
+    if (sub.cancelled) {
+      if (res && !isRequestError(res)) void this.#client.unsubscribe(res.requestId).catch(() => {});
+      return;
+    }
+    if (res && !isRequestError(res)) {
+      sub.requestId = res.requestId;
+      void this.#read(kind, sub, res.stream);
+      return;
+    }
+    // A peer may turn a device on just before its namespace reaches the relay
+    console.warn(`[media] no ${kind} from ${this.#namespace} yet`, failure ?? res?.reasonPhrase);
+    if (this.#subs[kind] === sub) this.#retryLater(kind);
   }
 
   async #read(kind: Kind, sub: Subscription, stream: ReadableStream<MoqtObject>) {
@@ -165,6 +184,9 @@ export class PeerReceiver {
       while (!sub.cancelled) {
         const { done, value } = await reader.read();
         if (done) break;
+        // A picture is video's progress; until then, objects may be waiting for a keyframe
+        if (kind === 'audio') this.#progress(sub, kind);
+        else if (sub.pictured) sub.progressAt = performance.now();
         const msg = toDecoder(kind, value);
         if (msg) this.#post(...msg);
       }
@@ -172,8 +194,39 @@ export class PeerReceiver {
       // The subscription or the session ended
     } finally {
       reader.releaseLock();
-      if (this.#subs[kind] === sub) this.#subs[kind] = null;
     }
+    // The relay or the peer ended it while we still want it
+    if (!sub.cancelled && this.#subs[kind] === sub) this.#retryLater(kind);
+  }
+
+  /** Once a second: subscribe what's wanted and missing, and again what stalled. */
+  #keepUp() {
+    const now = performance.now();
+    for (const kind of KINDS) {
+      if (!this.#wanted[kind]) continue;
+      const sub = this.#subs[kind];
+      if (!sub) {
+        if (now >= this.#retryAt[kind]) void this.#subscribe(kind);
+      } else if (now - sub.progressAt > STALL_MS) {
+        console.warn(
+          `[media] nothing from ${this.#namespace}/${kind} for ${STALL_MS / 1000} s, subscribing again`,
+        );
+        this.#retryLater(kind);
+      }
+    }
+  }
+
+  /** Drops the track's subscription, to be asked for again after a wait that doubles each time. */
+  #retryLater(kind: Kind) {
+    this.#unsubscribe(kind);
+    const wait = Math.min(RETRY_MS.first * 2 ** this.#failures[kind], RETRY_MS.max);
+    this.#failures[kind]++;
+    this.#retryAt[kind] = performance.now() + wait;
+  }
+
+  #progress(sub: Subscription, kind: Kind) {
+    sub.progressAt = performance.now();
+    this.#failures[kind] = 0;
   }
 
   #unsubscribe(kind: Kind) {
@@ -187,7 +240,14 @@ export class PeerReceiver {
   }
 
   #onDecoded(msg: DecoderOut) {
-    if (msg.type === 'frame') return this.events.onFrame();
+    if (msg.type === 'frame') {
+      const sub = this.#subs.video;
+      if (sub) {
+        sub.pictured = true;
+        this.#progress(sub, 'video');
+      }
+      return this.events.onFrame();
+    }
     this.events.onLevel(level(msg.samples));
     if (this.#player) this.#player.port.postMessage(msg.samples, [msg.samples.buffer]);
     else void this.#startPlayer();

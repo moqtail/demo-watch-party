@@ -20,7 +20,7 @@ import {
   LOCProperties,
   MoqtObject,
   ObjectForwardingPreference,
-  RequestError,
+  isRequestError,
   Tuple,
 } from 'moqtail/model';
 import { AUDIO_TRACK, VIDEO_TRACK } from '@/lib/party/ids';
@@ -30,7 +30,7 @@ import {
   AUDIO_GROUP_MS,
   audioEncoderConfig,
   CAMERA,
-  KEYFRAME_EVERY,
+  KEYFRAME_INTERVAL_MS,
   videoEncoderConfig,
 } from './codecs';
 import { readFrames } from './frames';
@@ -103,7 +103,7 @@ class OutTrack {
 const even = (n: number | undefined, fallback: number) => 2 * Math.round((n ?? fallback) / 2);
 const nowUs = () => Date.now() * 1000;
 
-/** Our webcam on the `video` track: H.264, a keyframe (and a new group) every KEYFRAME_EVERY frames. */
+/** Our webcam on the `video` track: H.264, a keyframe (and a new group) every KEYFRAME_INTERVAL_MS. */
 async function startCamera(track: OutTrack) {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: {
@@ -138,13 +138,16 @@ async function startCamera(track: OutTrack) {
     videoEncoderConfig(even(settings.width, CAMERA.width), even(settings.height, CAMERA.height)),
   );
 
-  let frames = 0;
+  let lastKey = -Infinity;
   const stopFrames = readFrames(videoTrack, frame => {
     if (encoder.state !== 'configured' || encoder.encodeQueueSize > MAX_ENCODE_QUEUE) {
       frame.close();
       return;
     }
-    encoder.encode(frame, { keyFrame: frames++ % KEYFRAME_EVERY === 0 });
+    const now = performance.now();
+    const keyFrame = now - lastKey >= KEYFRAME_INTERVAL_MS;
+    if (keyFrame) lastKey = now;
+    encoder.encode(frame, { keyFrame });
     frame.close();
   });
 
@@ -290,9 +293,9 @@ export class MediaPublisher {
   #announce(): Promise<void> {
     this.#announced ??= (async () => {
       const res = await this.#client.publishNamespace(Tuple.fromUtf8Path(this.#namespace));
-      if (res instanceof RequestError) {
+      if (isRequestError(res)) {
         this.#announced = null;
-        throw new Error(`the relay refused our media: ${res.reasonPhrase?.phrase}`);
+        throw new Error(`the relay refused our media: ${res.reasonPhrase}`);
       }
     })();
     return this.#announced;

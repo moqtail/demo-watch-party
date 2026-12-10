@@ -13,16 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CgSpinner } from 'react-icons/cg';
 import { VolumeX } from 'lucide-react';
-import { abr, liveBuffer, type PlayerState } from 'moqtail/player';
+import { abr } from '@moqtail/plugin-abr';
+import { liveBuffer, type PlayerState } from 'moqtail/player';
 import type { MOQtailVideoElement } from 'moqtail/player/component';
 import ResearchOverlay from '@/components/ResearchOverlay';
 import { Button } from '@/components/ui/button';
 import { useRoomRole } from '@/hooks/use-room-role';
 import { channelById, DEFAULT_CHANNEL_ID } from '@/lib/channels';
 import { catalogUrl } from '@/lib/msf';
+import { party } from '@/lib/party/session';
 import { setPlayerElement } from '@/lib/player-element';
 import '@/lib/videojs';
 import { useAppDispatch, useAppSelector } from '@/store';
@@ -31,17 +33,17 @@ import { setConnectionLost, setPlayerStatus } from '@/store/playerSlice';
 /** States in which the big spinner covers the video. */
 const LOADING: readonly PlayerState[] = ['idle', 'connecting', 'ready', 'reconnecting'];
 
-/** The active video rendition the element lists, as "1280x720 · 2.0 Mbps". */
+/** The video rendition playing now, as "1280x720 · 2.0 Mbps". */
 function activeRendition(video: MOQtailVideoElement): string | null {
-  for (const r of video.videoRenditions) {
-    // moqtail adds `active` to media-tracks' renditions; `selected` means "chosen", not "playing"
-    if (!(r as { active?: boolean }).active) continue;
-    const size = r.width && r.height ? `${r.width}x${r.height}` : null;
-    const rate = r.bitrate ? `${(r.bitrate / 1e6).toFixed(1)} Mbps` : null;
-    return [size, rate].filter(Boolean).join(' · ') || null;
-  }
-  return null;
+  const r = video.activeVideoRendition;
+  if (!r) return null;
+  const size = r.width && r.height ? `${r.width}x${r.height}` : null;
+  const rate = r.bitrate ? `${(r.bitrate / 1e6).toFixed(1)} Mbps` : null;
+  return [size, rate].filter(Boolean).join(' · ') || null;
 }
+
+/** `liveBuffer` and `abr`, listed together: a list replaces the defaults. */
+const plugins = (targetLatency: number) => [liveBuffer({ targetLatency }), abr()];
 
 /**
  * The one `<moqtail-video>` of the page, inside the Video.js skin. It stays mounted: switching
@@ -60,56 +62,12 @@ export default function PlayerArea() {
   const namespace = (channelById(channelId) ?? channelById(DEFAULT_CHANNEL_ID)!).namespace;
   const [muted, setMuted] = useState(true);
 
-  // Read by `load`, so a latency change applies without being a dependency of the load effect
+  // Read by the load effect, so a latency change isn't one of its dependencies
   const targetLatencyRef = useRef(targetLatency);
   targetLatencyRef.current = targetLatency;
 
-  // Stops following the current player's events; replaced on every load
-  const detachRef = useRef<() => void>(() => {});
-
-  /** (Re)loads `src` with the current config, and follows the new player's events. */
-  const load = useCallback(
-    (video: MOQtailVideoElement, url: string) => {
-      detachRef.current();
-      detachRef.current = () => {};
-      video.config = { plugins: [liveBuffer({ targetLatency: targetLatencyRef.current }), abr()] };
-      dispatch(setPlayerStatus({ state: 'idle', streamType: 'unknown', rendition: null }));
-      if (video.getAttribute('src') === url) video.load();
-      else video.src = url;
-
-      // `load()` builds the player synchronously; it's undefined only when creating it threw, and
-      // then the element reports the failure through its `error` event
-      const player = video.player;
-      if (!player) return;
-      // A replaced player still emits while it tears down: only the current one counts
-      const current = () => video.player === player;
-      const onState = (next: PlayerState) => {
-        if (!current()) return;
-        dispatch(setPlayerStatus({ state: next }));
-        if (next === 'error') dispatch(setConnectionLost(true));
-      };
-      const onError = (error: Error) => {
-        if (!current()) return;
-        console.error('[player] error', error);
-        dispatch(setConnectionLost(true));
-      };
-      const onReconnecting = (attempt: number) => {
-        if (current()) console.warn(`[player] reconnecting (attempt ${attempt})`);
-      };
-      player.on('statechange', onState);
-      player.on('error', onError);
-      player.on('reconnecting', onReconnecting);
-      dispatch(setPlayerStatus({ state: player.state }));
-      detachRef.current = () => {
-        player.off('statechange', onState);
-        player.off('error', onError);
-        player.off('reconnecting', onReconnecting);
-      };
-    },
-    [dispatch],
-  );
-
-  // Element-level listeners: they outlive every player the element builds
+  // Element-level listeners: they outlive every player the element builds, and `video.on` only
+  // hears the current player
   useEffect(() => {
     const video = videoRef.current!;
     setPlayerElement(video);
@@ -121,10 +79,29 @@ export default function PlayerArea() {
     const onStreamType = () => dispatch(setPlayerStatus({ streamType: video.streamType }));
     const onRendition = () => dispatch(setPlayerStatus({ rendition: activeRendition(video) }));
     const onVolume = () => setMuted(video.muted);
+    // A player on the room's session fails when that session drops; the session reconnects, and
+    // the player loads again on the new one. Checked a tick later, once the session has heard.
+    const lost = () =>
+      setTimeout(() => {
+        if (!party.reconnecting) dispatch(setConnectionLost(true));
+      });
     const onError = () => {
       console.error('[player] element error', video.error);
-      dispatch(setConnectionLost(true));
+      lost();
     };
+    const onState = (next: PlayerState) => {
+      dispatch(setPlayerStatus({ state: next }));
+      if (next === 'error') lost();
+    };
+    const onPlayerError = (error: Error) => {
+      console.error('[player] error', error);
+      lost();
+    };
+    const onReconnecting = (attempt: number) =>
+      console.warn(`[player] reconnecting (attempt ${attempt})`);
+    video.on('statechange', onState);
+    video.on('error', onPlayerError);
+    video.on('reconnecting', onReconnecting);
     const renditions = video.videoRenditions;
     video.addEventListener('streamtypechange', onStreamType);
     video.addEventListener('volumechange', onVolume);
@@ -139,8 +116,10 @@ export default function PlayerArea() {
       for (const type of ['activechange', 'addrendition', 'removerendition', 'change']) {
         renditions.removeEventListener(type, onRendition);
       }
+      video.off('statechange', onState);
+      video.off('error', onPlayerError);
+      video.off('reconnecting', onReconnecting);
       // Leaving the page: the element destroys its player when `src` goes
-      detachRef.current();
       video.removeAttribute('src');
       setPlayerElement(null);
     };
@@ -149,20 +128,44 @@ export default function PlayerArea() {
   // A new relay or channel: a new player
   useEffect(() => {
     const video = videoRef.current;
-    if (video && relayUrl) load(video, catalogUrl(relayUrl, namespace));
-  }, [relayUrl, namespace, load]);
+    if (!video || !relayUrl) return;
+    const url = catalogUrl(relayUrl, namespace);
+    // The room's session, when it's on this relay, so the tab opens one. Neither plugin has setup
+    // parameters, which a shared client wouldn't send. The player never reconnects a shared
+    // client: when that session ends, it fails along with the room, and Connection lost shows.
+    const client = party.clientFor(relayUrl);
+    video.config = { plugins: plugins(targetLatencyRef.current), ...(client && { client }) };
+    dispatch(setPlayerStatus({ state: 'idle', streamType: 'unknown', rendition: null }));
+    if (video.getAttribute('src') === url) video.load();
+    else video.src = url;
+    // `load()` builds the player synchronously; it's undefined only when creating it threw, and
+    // then the element reports the failure through its `error` event
+    if (video.player) dispatch(setPlayerStatus({ state: video.player.state }));
+  }, [relayUrl, namespace, dispatch]);
 
-  // A new target latency: live streams restart with it, VOD keeps playing and uses it next load
-  const firstLatency = useRef(true);
+  // The room's session came back after dropping: a player that shared the old one plays on the new
+  // one. (In a room, rejoining remounts the player anyway.)
+  const lobbyStatus = useAppSelector(s => s.room.lobby.status);
   useEffect(() => {
-    if (firstLatency.current) {
-      firstLatency.current = false;
-      return;
-    }
     const video = videoRef.current;
-    if (video && relayUrl && video.streamType === 'live')
-      load(video, catalogUrl(relayUrl, namespace));
-  }, [targetLatency]); // only on a latency change: relay and channel changes go through the effect above
+    if (!video || !relayUrl || lobbyStatus !== 'ready') return;
+    const shared = video.config?.client;
+    const client = party.clientFor(relayUrl);
+    if (!shared || !client || shared === client) return;
+    video.config = { ...video.config, client };
+    dispatch(setPlayerStatus({ state: 'idle', streamType: 'unknown', rendition: null }));
+    video.load();
+  }, [lobbyStatus, relayUrl, dispatch]);
+
+  // A new target latency applies while playing, and to the next load through `config`. The
+  // catalog's own target, when it sets one, still wins.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.config = { ...video.config, plugins: plugins(targetLatency) };
+    const controller = video.player?.bufferController;
+    if (controller) controller.targetLatency = targetLatency;
+  }, [targetLatency]);
 
   const loading = LOADING.includes(state) && !connectionLost;
 

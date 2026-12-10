@@ -19,8 +19,7 @@
  * The player is the video preset plus the live feature, and the skin is the default video skin
  * with a Live button, which shows only for live streams, and no time slider without anything to seek.
  *
- * Copied from moqtail/moqtail `apps/client-js/src/lib/videojs.ts`: the library doesn't export it
- * (see docs/api-findings.md).
+ * Copied from moqtail/moqtail `apps/client-js/src/lib/videojs.ts`: the library doesn't export it.
  */
 import '@videojs/html/video/skin';
 import '@videojs/html/ui/live-button';
@@ -59,7 +58,7 @@ class MOQtailSkinElement extends VideoSkinElement {
 class MOQtailVideo extends MediaAttachMixin(MOQtailVideoElement) {
   // custom-media-element treats `crossorigin` as a boolean attribute, so the inherited getter
   // returns `false` and Video.js's text-track feature throws on `crossOrigin.toLowerCase()`.
-  // Reflect it as a string, like HTMLMediaElement (see docs/api-findings.md).
+  // Reflect it as a string, like HTMLMediaElement.
   get crossOrigin(): string | null {
     return this.getAttribute('crossorigin');
   }
