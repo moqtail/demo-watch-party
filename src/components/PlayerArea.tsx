@@ -18,6 +18,7 @@ import { CgSpinner } from 'react-icons/cg';
 import { VolumeX } from 'lucide-react';
 import { abr } from '@moqtail/plugin-abr';
 import { liveBuffer, type PlayerState } from 'moqtail/player';
+import type { MOQtailClient } from 'moqtail/client';
 import type { MOQtailVideoElement } from 'moqtail/player/component';
 import ResearchOverlay from '@/components/ResearchOverlay';
 import { Button } from '@/components/ui/button';
@@ -42,8 +43,18 @@ function activeRendition(video: MOQtailVideoElement): string | null {
   return [size, rate].filter(Boolean).join(' · ') || null;
 }
 
-/** `liveBuffer` and `abr`, listed together: a list replaces the defaults. */
-const plugins = (targetLatency: number) => [liveBuffer({ targetLatency }), abr()];
+/** Plays `src` on a new player, with `liveBuffer` and `abr` listed together: a list replaces the defaults. */
+function load(
+  video: MOQtailVideoElement,
+  src: string,
+  targetLatency: number,
+  client: MOQtailClient | null,
+) {
+  // Cleared first, so the element always reloads, and never deep-compares the old and new client
+  video.source = null;
+  const plugins = [liveBuffer({ targetLatency }), abr()];
+  video.source = { src, engine: { moqtail: { plugins, ...(client && { client }) } } };
+}
 
 /**
  * The one `<moqtail-video>` of the page, inside the Video.js skin. It stays mounted: switching
@@ -106,21 +117,21 @@ export default function PlayerArea() {
     video.addEventListener('streamtypechange', onStreamType);
     video.addEventListener('volumechange', onVolume);
     video.addEventListener('error', onError);
-    for (const type of ['activechange', 'addrendition', 'removerendition', 'change']) {
+    for (const type of ['activechange', 'addrendition', 'removerendition', 'change'] as const) {
       renditions.addEventListener(type, onRendition);
     }
     return () => {
       video.removeEventListener('streamtypechange', onStreamType);
       video.removeEventListener('volumechange', onVolume);
       video.removeEventListener('error', onError);
-      for (const type of ['activechange', 'addrendition', 'removerendition', 'change']) {
+      for (const type of ['activechange', 'addrendition', 'removerendition', 'change'] as const) {
         renditions.removeEventListener(type, onRendition);
       }
       video.off('statechange', onState);
       video.off('error', onPlayerError);
       video.off('reconnecting', onReconnecting);
-      // Leaving the page: the element destroys its player when `src` goes
-      video.removeAttribute('src');
+      // Leaving the page: the element destroys its player when `source` goes
+      video.source = null;
       setPlayerElement(null);
     };
   }, [dispatch]);
@@ -134,10 +145,8 @@ export default function PlayerArea() {
     // parameters, which a shared client wouldn't send. The player never reconnects a shared
     // client: when that session ends, it fails along with the room, and Connection lost shows.
     const client = party.clientFor(relayUrl);
-    video.config = { plugins: plugins(targetLatencyRef.current), ...(client && { client }) };
     dispatch(setPlayerStatus({ state: 'idle', streamType: 'unknown', rendition: null }));
-    if (video.getAttribute('src') === url) video.load();
-    else video.src = url;
+    load(video, url, targetLatencyRef.current, client);
     // `load()` builds the player synchronously; it's undefined only when creating it threw, and
     // then the element reports the failure through its `error` event
     if (video.player) dispatch(setPlayerStatus({ state: video.player.state }));
@@ -149,21 +158,17 @@ export default function PlayerArea() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !relayUrl || lobbyStatus !== 'ready') return;
-    const shared = video.config?.client;
+    const shared = video.source?.engine?.moqtail?.client;
     const client = party.clientFor(relayUrl);
-    if (!shared || !client || shared === client) return;
-    video.config = { ...video.config, client };
+    if (!shared || !client || shared === client || !video.src) return;
     dispatch(setPlayerStatus({ state: 'idle', streamType: 'unknown', rendition: null }));
-    video.load();
+    load(video, video.src, targetLatencyRef.current, client);
   }, [lobbyStatus, relayUrl, dispatch]);
 
-  // A new target latency applies while playing, and to the next load through `config`. The
-  // catalog's own target, when it sets one, still wins.
+  // A new target latency applies while playing; the next load reads it from `targetLatencyRef`,
+  // since a new `source` would reload now. The catalog's own target, when it sets one, still wins.
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.config = { ...video.config, plugins: plugins(targetLatency) };
-    const controller = video.player?.bufferController;
+    const controller = videoRef.current?.player?.bufferController;
     if (controller) controller.targetLatency = targetLatency;
   }, [targetLatency]);
 

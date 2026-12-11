@@ -33,7 +33,7 @@ export function expectedPosition(state: StateMsg, now: number): number {
 }
 
 /** Seconds buffered ahead of the playhead. */
-export function bufferAhead(video: HTMLMediaElement): number {
+export function bufferAhead(video: Pick<HTMLMediaElement, 'currentTime' | 'buffered'>): number {
   const t = video.currentTime;
   for (let i = 0; i < video.buffered.length; i++) {
     if (t >= video.buffered.start(i) && t <= video.buffered.end(i))

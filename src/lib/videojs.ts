@@ -56,17 +56,6 @@ class MOQtailSkinElement extends VideoSkinElement {
 
 // Video.js finds its media through this mixin, as its own media elements do
 class MOQtailVideo extends MediaAttachMixin(MOQtailVideoElement) {
-  // custom-media-element treats `crossorigin` as a boolean attribute, so the inherited getter
-  // returns `false` and Video.js's text-track feature throws on `crossOrigin.toLowerCase()`.
-  // Reflect it as a string, like HTMLMediaElement.
-  get crossOrigin(): string | null {
-    return this.getAttribute('crossorigin');
-  }
-  set crossOrigin(value: string | null) {
-    if (value === null) this.removeAttribute('crossorigin');
-    else this.setAttribute('crossorigin', value);
-  }
-
   // Playback controls go through the room's gate (lib/party/control.ts)
   play(): Promise<void> {
     return allowControl({ action: 'play' }) ? super.play() : Promise.resolve();

@@ -148,19 +148,26 @@ export class RoomPlayback {
       if ((this.#mode !== 'off' && live) || unchosen) asApp(() => video.play()).catch(() => {});
       else onChange();
     };
-    const events = ['play', 'seeked', 'ratechange'];
+    // The element's autoplay plays without the gate, so a leader's play is taken as chosen here
+    const onPlay = () => {
+      if (this.#mode === 'leader') this.#playing = true;
+      onChange();
+    };
+    const events = ['seeked', 'ratechange'];
     for (const type of events) video.addEventListener(type, onChange);
+    video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
     this.#detach = () => {
       for (const type of events) video.removeEventListener(type, onChange);
+      video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
     };
   }
 
   /**
    * The control gate. Live: anything but pause. VOD: a leader or a standalone follower may do
-   * anything; a synced follower may do what the leader's `state` already says (the element's own
-   * autoplay, a small seek), and anything else is refused. Refused presses become a request, but
+   * anything; a synced follower may do what the leader's `state` already says (a play while the
+   * leader plays, a small seek), and anything else is refused. Refused presses become a request, but
    * only with a user gesture behind them, so the element's own calls never ask the leader.
    */
   #allow(control: ControlAction): boolean {

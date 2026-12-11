@@ -167,8 +167,8 @@ importers:
   .:
     dependencies:
       '@moqtail/plugin-abr':
-        specifier: github:moqtail/moqtail#main&path:libs/plugin-abr
-        version: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts)
+        specifier: github:moqtail/moqtail#feat/videojs-canvas-element&path:libs/plugin-abr
+        version: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts)
       '@reduxjs/toolkit':
         specifier: ^2.13.0
         version: 2.15.0(@types/react@19.3.3)(react-redux@9.3.1(@types/react@19.3.3)(react@19.3.1)(redux@5.0.1))(react@19.3.1)
@@ -176,8 +176,11 @@ importers:
         specifier: ^4.3.3
         version: 4.3.5(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))
       '@videojs/html':
-        specifier: ^10.3.0
-        version: 10.7.0(react@19.3.1)
+        specifier: ^10.8.0
+        version: 10.8.0(react@19.3.1)
+      '@videojs/media':
+        specifier: ^10.8.0
+        version: 10.8.0
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -187,18 +190,12 @@ importers:
       cmdk:
         specifier: ^1.1.1
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      custom-media-element:
-        specifier: ^1.4.7
-        version: 1.4.7
       lucide-react:
         specifier: ^1.52.0
         version: 1.81.0(@types/react@19.3.3)(react@19.3.1)
-      media-tracks:
-        specifier: ^0.3.5
-        version: 0.3.5
       moqtail:
-        specifier: github:moqtail/moqtail#main&path:libs/moqtail-ts
-        version: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr)(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2)
+        specifier: github:moqtail/moqtail#feat/videojs-canvas-element&path:libs/moqtail-ts
+        version: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr)(@videojs/media@10.8.0)(typescript@7.0.2)
       radix-ui:
         specifier: ^1.6.7
         version: 1.8.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -370,8 +367,8 @@ packages:
   '@lit/reactive-element@2.1.2':
     resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
 
-  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr':
-    resolution: {gitHosted: true, integrity: sha512-/wuCpyogcwFuYAJM0f/YWSMyEvQob9iD0Was60FlqSn6gAlZVdeko4m4fA6tZZTyLsgFft0pKypzWVVWWk6eFw==, path: libs/plugin-abr, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91}
+  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr':
+    resolution: {gitHosted: true, integrity: sha512-cgXED2yxgRtCEDM/7RIIVYfNErmIWmq4wvGaPBGDAUa/fbgcaurqYf3Z3SwV4q84xu8KO9JYvTSNmg7Nrh4E9g==, path: libs/plugin-abr, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442}
     version: 0.17.0
     peerDependencies:
       moqtail: ^0.17.0
@@ -1513,35 +1510,35 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@videojs/core@10.7.0':
-    resolution: {integrity: sha512-B8lqQ0UN5HOiXRRBbGW6/Cl7iRat+XG7Ruq1anAHR0VDuWHOrgV7k1s3d5ViEru2QWVIaFeCCkork5jlIYE7Fg==}
+  '@videojs/core@10.8.0':
+    resolution: {integrity: sha512-vDl4XjxAffyvWvHoQrENUGSgbEJXGArS5DovFjnoGnwORnXmQ6L4XURWbL6DeBJ/nqEnIbxdV+6Ehafx7IeekA==}
 
-  '@videojs/element@10.7.0':
-    resolution: {integrity: sha512-h2FVa/WMhVzZqywhbZM2jcKQiGaOw07HWR1OHrwrRhZkMQhG/FDP9dbZ77KyRZiUYenS37iyP1MQcxRzd0yMow==}
+  '@videojs/element@10.8.0':
+    resolution: {integrity: sha512-sozHYEwsHwU9sPkz2YjH13Bt/M+cb+JdCiiiFl4jzz8Ymbv7r+va+7XfjcIieeZaT7ZrIxGQ2y2pGoSWL5pfoA==}
 
-  '@videojs/html@10.7.0':
-    resolution: {integrity: sha512-/CCSQ/+tB58zO8iyPtktjvHDUsevvC7QixZM1gRQPCRfMbumxP5MDFLIAIVVpPJG0VvzZLNgeuYxezAE1EXESw==}
+  '@videojs/html@10.8.0':
+    resolution: {integrity: sha512-3ommmcEznlEQQS/dibY8u7+MzxzfpKcbXwfyTjCWFtSFHm8/uxRugZAgwrdyohFcVPzQ3fqkR1MtDnLUqafgmw==}
     peerDependencies:
-      '@videojs/cloudflare-video': 10.7.0
-      '@videojs/dailymotion-video': 10.7.0
-      '@videojs/dash-video': 10.7.0
-      '@videojs/google-analytics': 10.7.0
-      '@videojs/google-cast': 10.7.0
-      '@videojs/hlsjs-video': 10.7.0
-      '@videojs/hyperframes-video': 10.7.0
-      '@videojs/mixcloud-audio': 10.7.0
-      '@videojs/mux-audio': 10.7.0
-      '@videojs/mux-data': 10.7.0
-      '@videojs/mux-video': 10.7.0
-      '@videojs/playerjs-video': 10.7.0
-      '@videojs/shaka-video': 10.7.0
-      '@videojs/soundcloud-audio': 10.7.0
-      '@videojs/spotify-audio': 10.7.0
-      '@videojs/tiktok-video': 10.7.0
-      '@videojs/twitch-video': 10.7.0
-      '@videojs/vimeo-video': 10.7.0
-      '@videojs/wistia-video': 10.7.0
-      '@videojs/youtube-video': 10.7.0
+      '@videojs/cloudflare-video': 10.8.0
+      '@videojs/dailymotion-video': 10.8.0
+      '@videojs/dash-video': 10.8.0
+      '@videojs/google-analytics': 10.8.0
+      '@videojs/google-cast': 10.8.0
+      '@videojs/hlsjs-video': 10.8.0
+      '@videojs/hyperframes-video': 10.8.0
+      '@videojs/mixcloud-audio': 10.8.0
+      '@videojs/mux-audio': 10.8.0
+      '@videojs/mux-data': 10.8.0
+      '@videojs/mux-video': 10.8.0
+      '@videojs/playerjs-video': 10.8.0
+      '@videojs/shaka-video': 10.8.0
+      '@videojs/soundcloud-audio': 10.8.0
+      '@videojs/spotify-audio': 10.8.0
+      '@videojs/tiktok-video': 10.8.0
+      '@videojs/twitch-video': 10.8.0
+      '@videojs/vimeo-video': 10.8.0
+      '@videojs/wistia-video': 10.8.0
+      '@videojs/youtube-video': 10.8.0
     peerDependenciesMeta:
       '@videojs/cloudflare-video':
         optional: true
@@ -1584,19 +1581,19 @@ packages:
       '@videojs/youtube-video':
         optional: true
 
-  '@videojs/media@10.7.0':
-    resolution: {integrity: sha512-A2+Lg6KMIFAc7vU1Min2gS+tS5ChjYl3MOBrbmttfchBQgeVopVv9jll3lEMkO2zGo25TcmrbzoMaJRd+hvzFg==}
+  '@videojs/media@10.8.0':
+    resolution: {integrity: sha512-wyqpHdvEO69A9itq4+sZKZmjvtw5fTTPIFu8cQAHoENF+Oan/QaquzKMw6ss20vO/v6J6zoIKpypvlPWDs0xRA==}
 
-  '@videojs/native-hls-video@10.7.0':
-    resolution: {integrity: sha512-O2Q6KYd7H/MLm9NMB9ohavSTSfv583xLrVnSY6JtLWtvPR910Y5iPCXyMNp/58V0b0DU5e4QWtMiVNVCQDUrEg==}
+  '@videojs/native-hls-video@10.8.0':
+    resolution: {integrity: sha512-uuv23rEbP7ZJdNZqbp74XpLdWn51pK9U32epX1ZpJOaXPK2dksBAbivmFpPJy0GJJLXAYEd+8uSDx2NDVjVy9g==}
 
-  '@videojs/spf@10.7.0':
-    resolution: {integrity: sha512-vN7cxIZ7OlV31mKZLSNhmpnmg/6DuTLkXZSbPjr38zC1nqMczU9+QM92dpJ5ikgJBvJ+dHHyx+pIhCcPm6LJcA==}
+  '@videojs/spf@10.8.0':
+    resolution: {integrity: sha512-p1ZD1a4bo+opxfogmRGzfATom0CnpY5kqQPCjT51z0OvIqW7zXzxagPmVOZwNLdqIDKYxJD/j0OIll4moe0Drg==}
 
-  '@videojs/store@10.7.0':
-    resolution: {integrity: sha512-q36pxYfLgZlKgl5RfMD3QilFLMJpzHlxN2+njAKV1mCBhaAuUhhFQAZhdIcdgiYDVxbJY/beHQNDifKn8fJU6A==}
+  '@videojs/store@10.8.0':
+    resolution: {integrity: sha512-QNn3hfTDnLUt7Yz3BspVYAASas4+f5YR/yjwhbXre3535X6vrnAEd8lhmz5n64bMPGq2iHyjzOsm5rHzDJBEoA==}
     peerDependencies:
-      '@videojs/element': 10.7.0
+      '@videojs/element': 10.8.0
       react: ^18.0.0 || ^19.0.0
     peerDependenciesMeta:
       '@videojs/element':
@@ -1604,8 +1601,8 @@ packages:
       react:
         optional: true
 
-  '@videojs/utils@10.7.0':
-    resolution: {integrity: sha512-jKO/wWaZzV5XmK7rgJW6qmubWMvZYax0CNdeRSRj+qEo565p5zWGBKIiGX0SXfSqOWG0ze419wHbkfntxo22Yw==}
+  '@videojs/utils@10.8.0':
+    resolution: {integrity: sha512-eacbF/cqgYYWSpXbn5oDcoDN5kkWPGpWQ1YjxSJzbPJlzI+OhiZX2rzeSE8Gm93LqEMqQfFah4Q8kqeMGRp9Pg==}
 
   '@vitejs/plugin-react@6.3.0':
     resolution: {integrity: sha512-H9E955aVvD2F4zNHCw4eIZbIfF6xKldlh7MNu+hSU7xwQzh65lI/N+CJWqmfhi0PEjDXIt/H7T7J/4wU63KJiw==}
@@ -1684,9 +1681,6 @@ packages:
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
-
-  custom-media-element@1.4.7:
-    resolution: {integrity: sha512-rNBpnzkTAWPhE3cSajteAvg9qfFTsTd0b6dt33y9Q0Pq8afMvxL7SbvxzbUCqIRk/raIJHbJrHheCPADdK9+Ww==}
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -1885,20 +1879,14 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
-  media-tracks@0.3.5:
-    resolution: {integrity: sha512-l54rkKXlLBt3ob3zOLWHcnjvwUmX5bNEZ70igyapOZZC9imzqBmq1oz8p2roiV04KhjblFIi2hetLPF1oYVLRA==}
-
-  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts:
-    resolution: {gitHosted: true, integrity: sha512-/wuCpyogcwFuYAJM0f/YWSMyEvQob9iD0Was60FlqSn6gAlZVdeko4m4fA6tZZTyLsgFft0pKypzWVVWWk6eFw==, path: libs/moqtail-ts, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91}
+  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts:
+    resolution: {gitHosted: true, integrity: sha512-cgXED2yxgRtCEDM/7RIIVYfNErmIWmq4wvGaPBGDAUa/fbgcaurqYf3Z3SwV4q84xu8KO9JYvTSNmg7Nrh4E9g==, path: libs/moqtail-ts, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442}
     version: 0.17.0
     peerDependencies:
       '@moqtail/plugin-abr': ^0.17.0
-      custom-media-element: ^1.4.7
-      media-tracks: ^0.3.5
+      '@videojs/media': ^10.8.0
     peerDependenciesMeta:
-      custom-media-element:
-        optional: true
-      media-tracks:
+      '@videojs/media':
         optional: true
 
   ms@2.1.3:
@@ -2214,8 +2202,8 @@ packages:
       typescript:
         optional: true
 
-  video.js@10.7.0:
-    resolution: {integrity: sha512-iMHDKiuCWKMzcXCT33eq4ZLqpByT78uELogG3Lz0d775CEhmaAHtmGjPqH9Mje667iWQ52LnQO74AOeRNLH9Fg==}
+  video.js@10.8.0:
+    resolution: {integrity: sha512-5By/V+9yl3Km5YPLcb8qVZQWtEK77H7BfEYbc2D7y67mYB7EJ2bYhIiGyG/jiEXRviLVCOjzsH32T3uIkEJgeQ==}
 
   vite-plugin-svgr@5.2.0:
     resolution: {integrity: sha512-qj2eAKF8C6PZWemVTvQA0xgQIcP1hHU6Buh7fl6BhvayWwnuxE+z417miKxeDvRWbDrupQ1oK99hfxElopJ3sQ==}
@@ -2416,9 +2404,9 @@ snapshots:
     dependencies:
       '@lit-labs/ssr-dom-shim': 1.6.0
 
-  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts)':
+  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts)':
     dependencies:
-      moqtail: https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr)(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2)
+      moqtail: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr)(@videojs/media@10.8.0)(typescript@7.0.2)
 
   '@oxc-project/types@0.160.0': {}
 
@@ -3471,59 +3459,59 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@videojs/core@10.7.0(@videojs/element@10.7.0)(react@19.3.1)':
+  '@videojs/core@10.8.0(@videojs/element@10.8.0)(react@19.3.1)':
     dependencies:
-      '@videojs/media': 10.7.0
-      '@videojs/store': 10.7.0(@videojs/element@10.7.0)(react@19.3.1)
-      '@videojs/utils': 10.7.0
-      video.js: 10.7.0
+      '@videojs/media': 10.8.0
+      '@videojs/store': 10.8.0(@videojs/element@10.8.0)(react@19.3.1)
+      '@videojs/utils': 10.8.0
+      video.js: 10.8.0
     transitivePeerDependencies:
       - '@videojs/element'
       - react
 
-  '@videojs/element@10.7.0':
+  '@videojs/element@10.8.0':
     dependencies:
       '@lit/context': 1.1.6
-      '@videojs/utils': 10.7.0
+      '@videojs/utils': 10.8.0
 
-  '@videojs/html@10.7.0(react@19.3.1)':
+  '@videojs/html@10.8.0(react@19.3.1)':
     dependencies:
-      '@videojs/core': 10.7.0(@videojs/element@10.7.0)(react@19.3.1)
-      '@videojs/element': 10.7.0
-      '@videojs/media': 10.7.0
-      '@videojs/native-hls-video': 10.7.0
-      '@videojs/spf': 10.7.0
-      '@videojs/store': 10.7.0(@videojs/element@10.7.0)(react@19.3.1)
-      '@videojs/utils': 10.7.0
+      '@videojs/core': 10.8.0(@videojs/element@10.8.0)(react@19.3.1)
+      '@videojs/element': 10.8.0
+      '@videojs/media': 10.8.0
+      '@videojs/native-hls-video': 10.8.0
+      '@videojs/spf': 10.8.0
+      '@videojs/store': 10.8.0(@videojs/element@10.8.0)(react@19.3.1)
+      '@videojs/utils': 10.8.0
     transitivePeerDependencies:
       - react
 
-  '@videojs/media@10.7.0':
+  '@videojs/media@10.8.0':
     dependencies:
-      '@videojs/utils': 10.7.0
+      '@videojs/utils': 10.8.0
 
-  '@videojs/native-hls-video@10.7.0':
+  '@videojs/native-hls-video@10.8.0':
     dependencies:
-      '@videojs/media': 10.7.0
-      '@videojs/spf': 10.7.0
-      '@videojs/utils': 10.7.0
+      '@videojs/media': 10.8.0
+      '@videojs/spf': 10.8.0
+      '@videojs/utils': 10.8.0
 
-  '@videojs/spf@10.7.0':
+  '@videojs/spf@10.8.0':
     dependencies:
       '@svta/cml-error-codes': 0.1.2(@svta/cml-utils@1.8.0)
       '@svta/cml-utils': 1.8.0
-      '@videojs/media': 10.7.0
-      '@videojs/utils': 10.7.0
+      '@videojs/media': 10.8.0
+      '@videojs/utils': 10.8.0
       signal-polyfill: 0.2.3
 
-  '@videojs/store@10.7.0(@videojs/element@10.7.0)(react@19.3.1)':
+  '@videojs/store@10.8.0(@videojs/element@10.8.0)(react@19.3.1)':
     dependencies:
-      '@videojs/utils': 10.7.0
+      '@videojs/utils': 10.8.0
     optionalDependencies:
-      '@videojs/element': 10.7.0
+      '@videojs/element': 10.8.0
       react: 19.3.1
 
-  '@videojs/utils@10.7.0': {}
+  '@videojs/utils@10.8.0': {}
 
   '@vitejs/plugin-react@6.3.0(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))':
     dependencies:
@@ -3586,8 +3574,6 @@ snapshots:
       typescript: 7.0.2
 
   csstype@3.2.4: {}
-
-  custom-media-element@1.4.7: {}
 
   debug@4.4.3:
     dependencies:
@@ -3726,16 +3712,13 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  media-tracks@0.3.5: {}
-
-  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr)(custom-media-element@1.4.7)(media-tracks@0.3.5)(typescript@7.0.2):
+  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr)(@videojs/media@10.8.0)(typescript@7.0.2):
     dependencies:
-      '@moqtail/plugin-abr': https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/756f52f0e20c10f2672a7a225e26d7ae4bc6be91#path:libs/moqtail-ts)
+      '@moqtail/plugin-abr': https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts)
       comlink: 4.4.2
       valibot: 1.5.0(typescript@7.0.2)
     optionalDependencies:
-      custom-media-element: 1.4.7
-      media-tracks: 0.3.5
+      '@videojs/media': 10.8.0
     transitivePeerDependencies:
       - typescript
 
@@ -4030,7 +4013,7 @@ snapshots:
     optionalDependencies:
       typescript: 7.0.2
 
-  video.js@10.7.0: {}
+  video.js@10.8.0: {}
 
   vite-plugin-svgr@5.2.0(typescript@7.0.2)(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0)):
     dependencies:
