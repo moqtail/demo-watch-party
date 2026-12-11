@@ -87,9 +87,7 @@ export default function Entry() {
           alt="MOQtail Logo"
         />
         <h1 className="max-w-md! self-center text-center text-xl font-bold whitespace-nowrap md:text-3xl">
-          Watch Party
-          <br />
-          with MOQ
+          Watch Party with MOQ
         </h1>
         {apisAvailable && (
           <div className="flex w-full flex-col gap-1.5">

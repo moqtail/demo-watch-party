@@ -26,6 +26,7 @@ import Entry from '@/routes/Entry';
 import Lobby from '@/routes/Lobby';
 import Room from '@/routes/Room';
 import Watch from '@/routes/Watch';
+import Arch from '@/routes/Arch';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
@@ -54,6 +55,7 @@ createRoot(document.getElementById('root')!).render(
               />
               {/* Watch alone, outside any room */}
               <Route path="/watch" element={<Watch />} />
+              <Route path="/arch" element={<Arch />} />
             </Routes>
           </HashRouter>
           <Toaster position="top-center" />

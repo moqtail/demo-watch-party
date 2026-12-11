@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 1040.88 1501.18">
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="118.21 156.82 840.14 1193.25">
   <defs>
     <style>
       .cls-1 {
@@ -283,7 +282,7 @@
       }
 
       .cls-71 {
-        fill: #1b385b;
+        fill: oklch(0.97 0 0);
       }
 
       .cls-72 {
@@ -301,7 +300,7 @@
       .cls-75 {
         fill: #efe8d6;
       }
-    </style>
+    </style><style class="darkreader darkreader--sync" media="screen"/>
   </defs>
   <!-- Generator: Adobe Illustrator 28.6.0, SVG Export Plug-In . SVG Version: 1.2.0 Build 709)  -->
   <g>
