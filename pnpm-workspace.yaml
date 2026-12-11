@@ -1,3 +1,6 @@
 allowBuilds:
   "moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts": true
   "@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr": true
+  # wrangler, which the Deploy step adds: their scripts fetch the platform binaries
+  esbuild: true
+  workerd: true
