@@ -167,8 +167,8 @@ importers:
   .:
     dependencies:
       '@moqtail/plugin-abr':
-        specifier: github:moqtail/moqtail#feat/videojs-canvas-element&path:libs/plugin-abr
-        version: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts)
+        specifier: ^0.18.1
+        version: 0.18.1(moqtail@0.18.0)
       '@reduxjs/toolkit':
         specifier: ^2.13.0
         version: 2.15.0(@types/react@19.3.3)(react-redux@9.3.1(@types/react@19.3.3)(react@19.3.1)(redux@5.0.1))(react@19.3.1)
@@ -194,8 +194,8 @@ importers:
         specifier: ^1.52.0
         version: 1.81.0(@types/react@19.3.3)(react@19.3.1)
       moqtail:
-        specifier: github:moqtail/moqtail#feat/videojs-canvas-element&path:libs/moqtail-ts
-        version: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr)(@videojs/media@10.8.0)(typescript@7.0.2)
+        specifier: ^0.18.0
+        version: 0.18.0(@moqtail/plugin-abr@0.18.1)(@videojs/media@10.8.0)(typescript@7.0.2)
       radix-ui:
         specifier: ^1.6.7
         version: 1.8.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -367,11 +367,10 @@ packages:
   '@lit/reactive-element@2.1.2':
     resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
 
-  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr':
-    resolution: {gitHosted: true, integrity: sha512-cgXED2yxgRtCEDM/7RIIVYfNErmIWmq4wvGaPBGDAUa/fbgcaurqYf3Z3SwV4q84xu8KO9JYvTSNmg7Nrh4E9g==, path: libs/plugin-abr, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442}
-    version: 0.17.0
+  '@moqtail/plugin-abr@0.18.1':
+    resolution: {integrity: sha512-ij9LknRrS9lbTtNwTLCDEoeDWYxMTxqIBMYK95HIcgX8KTwY3ovI3DafHp/8sKfz8RYcI2ORYYrtpQ2RKtbEjQ==}
     peerDependencies:
-      moqtail: ^0.17.0
+      moqtail: ^0.18.0
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -1879,11 +1878,10 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
-  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts:
-    resolution: {gitHosted: true, integrity: sha512-cgXED2yxgRtCEDM/7RIIVYfNErmIWmq4wvGaPBGDAUa/fbgcaurqYf3Z3SwV4q84xu8KO9JYvTSNmg7Nrh4E9g==, path: libs/moqtail-ts, tarball: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442}
-    version: 0.17.0
+  moqtail@0.18.0:
+    resolution: {integrity: sha512-S64xxx2WTKWCh2VdWzvQga56AOChNa8MHTvMLzqaFq/HDkow6N0D9lN3e5oIJ28EIkzPxNY5VZ+Dyl9B2xRCyA==}
     peerDependencies:
-      '@moqtail/plugin-abr': ^0.17.0
+      '@moqtail/plugin-abr': ^0.18.0
       '@videojs/media': ^10.8.0
     peerDependenciesMeta:
       '@videojs/media':
@@ -2404,9 +2402,9 @@ snapshots:
     dependencies:
       '@lit-labs/ssr-dom-shim': 1.6.0
 
-  '@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts)':
+  '@moqtail/plugin-abr@0.18.1(moqtail@0.18.0)':
     dependencies:
-      moqtail: https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr)(@videojs/media@10.8.0)(typescript@7.0.2)
+      moqtail: 0.18.0(@moqtail/plugin-abr@0.18.1)(@videojs/media@10.8.0)(typescript@7.0.2)
 
   '@oxc-project/types@0.160.0': {}
 
@@ -3712,9 +3710,9 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts(@moqtail/plugin-abr@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr)(@videojs/media@10.8.0)(typescript@7.0.2):
+  moqtail@0.18.0(@moqtail/plugin-abr@0.18.1)(@videojs/media@10.8.0)(typescript@7.0.2):
     dependencies:
-      '@moqtail/plugin-abr': https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/plugin-abr(moqtail@https://codeload.github.com/moqtail/moqtail/tar.gz/31039bef9cbd1c2ea771c27e7ea0dc710e12f442#path:libs/moqtail-ts)
+      '@moqtail/plugin-abr': 0.18.1(moqtail@0.18.0)
       comlink: 4.4.2
       valibot: 1.5.0(typescript@7.0.2)
     optionalDependencies:

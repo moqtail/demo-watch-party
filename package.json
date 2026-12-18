@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@moqtail/plugin-abr": "github:moqtail/moqtail#feat/videojs-canvas-element&path:libs/plugin-abr",
+    "@moqtail/plugin-abr": "^0.18.1",
     "@reduxjs/toolkit": "^2.13.0",
     "@tailwindcss/vite": "^4.3.3",
     "@videojs/html": "^10.8.0",
@@ -19,7 +19,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "lucide-react": "^1.52.0",
-    "moqtail": "github:moqtail/moqtail#feat/videojs-canvas-element&path:libs/moqtail-ts",
+    "moqtail": "^0.18.0",
     "radix-ui": "^1.6.7",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
